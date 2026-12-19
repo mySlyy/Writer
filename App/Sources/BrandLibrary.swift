@@ -3,25 +3,19 @@ import CoreGraphics
 import ImageIO
 import WriterKit
 
-/// The app's brands (built-in and the user's own), stored in Application Support.
+/// The user's brands, stored in Application Support.
 @MainActor
 final class BrandLibrary: ObservableObject {
-    @Published private(set) var store: BrandStore
+    @Published private(set) var store = BrandStore(file: BrandLibrary.folder.appendingPathComponent("brands.json"))
     @Published var error: String?
 
-    init() {
-        store = BrandStore(file: Self.folder.appendingPathComponent("brands.json"))
-    }
-
-    static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    nonisolated static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Slyy Writer")
-    /// Fonts copied for brands imported from websites in earlier versions; still embedded.
-    static let fontFolder = folder.appendingPathComponent("Fonts")
-    /// The fonts the page embeds: the app's own (copied flat into Resources, or kept in a Fonts folder) and imported ones.
-    static let fonts: FontLibrary = {
-        let resources = Bundle.main.resourceURL
-        return FontLibrary(folders: [resources, resources?.appendingPathComponent("Fonts"), fontFolder].compactMap { $0 })
-    }()
+    /// The fonts the page embeds: the app's own (copied flat into Resources, or kept in a Fonts folder) and fonts
+    /// copied for brands imported from websites in earlier versions (still embedded).
+    static let fonts = FontLibrary(folders: [Bundle.main.resourceURL,
+                                             Bundle.main.resourceURL?.appendingPathComponent("Fonts"),
+                                             folder.appendingPathComponent("Fonts")].compactMap { $0 })
 
     func save(_ brand: Brand) {
         change { try $0.save(brand) }

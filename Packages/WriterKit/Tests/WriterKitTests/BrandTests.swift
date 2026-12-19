@@ -72,6 +72,29 @@ final class BrandTests: XCTestCase {
         XCTAssertEqual([fromCSS?.0, fromCSS?.1], ["#7C3AED", "#7C3AED"], "no white primary, no LinkedIn blue")
     }
 
+    /// A page built by JavaScript (re-cloud.io): no logo in the HTML, its own violet theme-color; the logo its
+    /// script names wins. Other hosts' scripts (analytics) are not read.
+    func testLogoNamedInScript() async throws {
+        let page = "<meta name=\"theme-color\" content=\"#7c3aed\"><script type=\"module\" src=\"/assets/app.js\"></script>"
+            + "<script src=\"https://stats.example/s.js\"></script>"
+        let script = "x({src:\"https://cdn.example/u/1/acme-horizontal-logo.png\",alt:\"logo\"})"
+        var fetched: [String] = []
+        let colours = WebsiteColours(fetch: { url in
+            fetched.append(url.absoluteString)
+            switch url.path {
+            case "/": return page
+            case "/assets/app.js": return script
+            default: throw URLError(.badURL)
+            }
+        }, logoPixels: { url in
+            XCTAssertEqual(url.absoluteString, "https://cdn.example/u/1/acme-horizontal-logo.png")
+            return Array(repeating: 0xC84770FF, count: 50) + Array(repeating: 0x111111FF, count: 10)
+        })
+        let c = try await colours.colours(of: site)
+        XCTAssertEqual(c?.primary, "#C84770")
+        XCTAssertFalse(fetched.contains("https://stats.example/s.js"))
+    }
+
     func testFallbacks() {
         XCTAssertEqual(WebsiteColours.logo("<link rel=\"apple-touch-icon\" href=\"/t.png\">", base: site)?.absoluteString,
                        "https://acme.example/t.png")

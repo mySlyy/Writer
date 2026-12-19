@@ -58,8 +58,8 @@ enum PDFExport {
             if let brand {
                 decorate(box, brand: brand, logo: logo)
             }
-            let (number, pages) = (index + 1, document.pageCount)
-            let parts = brand?.footerParts(page: number, of: pages) ?? [[], [], ["\(number)/\(pages)"]]
+            // No brand: the template's footer, just the page number.
+            let parts = (brand ?? .template).footerParts(page: index + 1, of: document.pageCount)
             footer(box, parts, rule: brand.map { NSColor(hex: $0.primary) })
             context.endPDFPage()
         }
@@ -111,8 +111,7 @@ private final class PrintDelegate: NSObject {
 extension NSColor {
     /// "#RRGGBB" → colour (black for anything else).
     convenience init(hex: String) {
-        let v = Int(hex.dropFirst(), radix: 16) ?? 0
-        self.init(srgbRed: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255,
-                  blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+        let c = hex.rgb.map { CGFloat($0) / 255 }
+        self.init(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1)
     }
 }

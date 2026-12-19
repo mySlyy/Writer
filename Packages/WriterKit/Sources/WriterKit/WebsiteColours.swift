@@ -19,14 +19,21 @@ public struct WebsiteColours {
     /// the text colour, the CSS.
     public func colours(of site: URL) async throws -> (primary: String, secondary: String, ink: String)? {
         let home = try await fetch(site)
-        var css = home
-        for sheet in Self.links(home, base: site, rel: "stylesheet").prefix(2) {
-            css += (try? await fetch(sheet)) ?? ""
-        }
+        let css = await home + text(of: Self.links(home, base: site, rel: "stylesheet"))
+        let scripts = await text(of: Self.links(home, base: site, rel: "script"))
         let fromCSS = Self.colours(css, home: home)
-        guard let logo = Self.logo(home, base: site), let found = await logoColours(logo), let primary = found.first
-        else { return fromCSS }
+        guard let logo = Self.logo(home, base: site, scripts: scripts), let found = await logoColours(logo),
+              let primary = found.first else { return fromCSS }
         return (primary, found.dropFirst().first ?? fromCSS?.1 ?? primary, fromCSS?.2 ?? "#1A1A1A")
+    }
+
+    /// The first two files' text together (one that can't be read counts as empty).
+    private func text(of files: [URL]) async -> String {
+        var text = ""
+        for file in files.prefix(2) {
+            text += (try? await fetch(file)) ?? ""
+        }
+        return text
     }
 
     /// An SVG logo's colours from its text (macOS can't decode SVG to pixels), else from its pixels.
@@ -40,10 +47,7 @@ public struct WebsiteColours {
     /// A logo's colours, most used first: opaque pixels that are not white, grey or black, with near shades
     /// (anti-aliasing) merged into the colour they belong to; colours under 2 % of the logo are left out.
     static func logoColours(_ pixels: [UInt32]) -> [String] {
-        var counts: [UInt32: Int] = [:]
-        for p in pixels where p & 0xFF > 200 {
-            counts[p >> 8, default: 0] += 1
-        }
+        let counts = Dictionary(pixels.filter { $0 & 0xFF > 200 }.map { ($0 >> 8, 1) }, uniquingKeysWith: +)
         var picked: [(rgb: [Int], count: Int)] = []
         for (rgb, n) in counts.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }) {
             let c = [Int(rgb >> 16 & 0xFF), Int(rgb >> 8 & 0xFF), Int(rgb & 0xFF)]
@@ -56,15 +60,20 @@ public struct WebsiteColours {
         }
         let total = counts.values.reduce(0, +)
         return picked.filter { $0.count * 50 >= total }.sorted { $0.count > $1.count }
-            .map { String(format: "#%02X%02X%02X", $0.rgb[0], $0.rgb[1], $0.rgb[2]) }
+            .map { hexString($0.rgb) }
+    }
+
+    /// [red, green, blue] (0–255) as #RRGGBB.
+    private static func hexString(_ rgb: [Int]) -> String {
+        String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
     }
 
     // MARK: Parsing (static, tested on fixtures)
 
-    private static let tag = NSRegularExpression(constant: "<(img|link|meta)\\b([^>]*)>")
+    private static let tag = NSRegularExpression(constant: "<(img|link|meta|script)\\b([^>]*)>")
     private static let attribute = NSRegularExpression(constant: "([\\w:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
 
-    /// Attributes of every <img>, <link> and <meta> tag, keys lowercased, with "tag" for the tag's name.
+    /// Attributes of every <img>, <link>, <meta> and <script> tag, keys lowercased, with "tag" for the tag's name.
     static func tags(_ html: String) -> [[String: String]] {
         tag.allGroups(html).map { g in
             var attrs = ["tag": g[1].lowercased()]
@@ -73,19 +82,26 @@ public struct WebsiteColours {
         }
     }
 
+    /// The page's stylesheets (Google Fonts' left out) or, for rel "script", its own scripts (not analytics').
     static func links(_ html: String, base: URL, rel: String) -> [URL] {
-        tags(html).filter { $0["tag"] == "link" && ($0["rel"] ?? "").lowercased().contains(rel) }
-            .compactMap { $0["href"].flatMap { URL(string: $0, relativeTo: base)?.absoluteURL } }
-            .filter { $0.host != "fonts.googleapis.com" }
+        tags(html).filter { $0["tag"] == "script" ? rel == "script" : ($0["rel"] ?? "").lowercased().contains(rel) }
+            .compactMap { ($0["href"] ?? $0["src"]).flatMap { URL(string: $0, relativeTo: base)?.absoluteURL } }
+            .filter { rel == "script" ? $0.host == base.host : $0.host != "fonts.googleapis.com" }
     }
 
-    /// An image whose source, alt text, class or id says "logo"; else the touch icon; else the share image.
-    static func logo(_ html: String, base: URL) -> URL? {
+    /// A logo image's path or link in a script.
+    private static let scriptLogo = NSRegularExpression(
+        constant: "(?:https?:)?[\\w/.%:-]*logo[\\w.%-]*\\.(?:png|jpe?g|webp|svg)\\b")
+
+    /// An image whose source, alt text, class or id says "logo"; else one the scripts name (pages built by
+    /// JavaScript, e.g. re-cloud.io); else the touch icon; else the share image.
+    static func logo(_ html: String, base: URL, scripts: String = "") -> URL? {
         let all = tags(html)
         let named = all.first { t in
             (t["tag"] == "img" || t["tag"] == "link") && t.values.joined(separator: " ").lowercased().contains("logo")
         }
         let src = named.flatMap { $0["src"] ?? $0["href"] }
+            ?? scriptLogo.groups(scripts)?[0]
             ?? all.first { $0["rel"] == "apple-touch-icon" }?["href"]
             ?? all.first { $0["property"] == "og:image" }?["content"]
         return src.flatMap { URL(string: $0, relativeTo: base)?.absoluteURL }
@@ -102,21 +118,17 @@ public struct WebsiteColours {
         guard let primary = theme.flatMap({ $0.count == 7 ? Self.strong([$0]).first : nil }) ?? strong.first
         else { return nil }
         let secondary = strong.first { $0 != primary } ?? primary
-        let ink = ranked.first { components($0).max()! < 80 } ?? "#1A1A1A"
+        let ink = ranked.first { $0.rgb.max()! < 80 } ?? "#1A1A1A"
         return (primary, secondary, ink)
     }
 
     /// Every #hex and rgb() colour in `text` as #RRGGBB, most used first.
     static func ranked(_ text: String) -> [String] {
-        var counts: [String: Int] = [:]
-        for g in hexColour.allGroups(text) {
-            let h = g[1].count == 3 ? g[1].map { "\($0)\($0)" }.joined() : g[1]
-            counts["#" + h.uppercased(), default: 0] += 1
+        let hex = hexColour.allGroups(text).map { g in
+            "#" + (g[1].count == 3 ? g[1].map { "\($0)\($0)" }.joined() : g[1]).uppercased()
         }
-        for g in rgbColour.allGroups(text) {
-            let rgb = g[1...3].compactMap { Int($0) }.map { min($0, 255) }
-            counts[String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2]), default: 0] += 1
-        }
+        let rgb = rgbColour.allGroups(text).map { g in hexString(g[1...3].compactMap { Int($0) }.map { min($0, 255) }) }
+        let counts = Dictionary((hex + rgb).map { ($0, 1) }, uniquingKeysWith: +)
         return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
     }
 
@@ -125,11 +137,6 @@ public struct WebsiteColours {
 
     /// Strong colours (not white, grey or black), social networks' left out.
     static func strong(_ colours: [String]) -> [String] {
-        colours.filter { components($0).max()! - components($0).min()! >= 60 && !social.contains($0) }
-    }
-
-    private static func components(_ hex: String) -> [Int] {
-        let v = Int(hex.dropFirst(), radix: 16) ?? 0
-        return [v >> 16 & 0xFF, v >> 8 & 0xFF, v & 0xFF]
+        colours.filter { $0.rgb.max()! - $0.rgb.min()! >= 60 && !social.contains($0) }
     }
 }

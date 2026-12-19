@@ -28,19 +28,16 @@ struct MarkdownEditor: NSViewRepresentable {
         Self.colour(view, brand: brand)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: MarkdownEditor
-
-        init(parent: MarkdownEditor) {
-            self.parent = parent
-        }
+        /// Set by every update, the first right after the view is made.
+        var parent: MarkdownEditor?
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
-            parent.text = view.string
-            MarkdownEditor.colour(view, brand: parent.brand)
+            parent?.text = view.string
+            MarkdownEditor.colour(view, brand: parent?.brand)
         }
     }
 

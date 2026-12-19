@@ -26,10 +26,10 @@ struct PreviewView: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         let state = context.coordinator
-        if state.page == nil || state.brand != brand || state.title != title {
+        if state.page == nil || state.look?.brand != brand || state.look?.title != title {
             view.loadHTMLString(PageTemplate.html(markdown: markdown, title: title, brand: brand, fonts: BrandLibrary.fonts),
                                 baseURL: baseURL?.deletingLastPathComponent())
-            (state.page, state.brand, state.title) = (markdown, brand, title)
+            (state.page, state.look) = (markdown, (brand, title))
         } else if state.page != markdown, let json = try? JSONEncoder().encode(Markdown.html(markdown)) {
             let script = "document.querySelector('main').innerHTML = \(String(decoding: json, as: UTF8.self))"
             view.evaluateJavaScript(script, completionHandler: nil)
@@ -39,8 +39,8 @@ struct PreviewView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var page: String?
-        var brand: Brand?
-        var title = ""
+        /// The brand and title the page was loaded with.
+        var look: (brand: Brand?, title: String)?
 
         /// Links open in the browser, not in the preview.
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

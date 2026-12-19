@@ -24,6 +24,10 @@ public struct Brand: Codable, Identifiable, Hashable {
     /// Switched off in Settings: kept, but not offered (nil = active, as for brands stored before the switch).
     public var inactive: Bool?
 
+    /// Where New Brand starts when no brand is selected: the fonts that ship with the app.
+    public static let template = Brand(name: "New Brand", primary: "#1F5F6B", secondary: "#2B3BFF", ink: "#0A0A0A",
+                                       bodyFont: "Hanken Grotesk", monoFont: "Martian Mono")
+
     /// The footer's left (`footerLines`: address and legal lines), middle and right lines.
     public var footerColumns: [[String]] {
         get { [footerLines, footerMiddle ?? [], footerRight ?? ["n/N"]] }
@@ -35,15 +39,6 @@ public struct Brand: Codable, Identifiable, Hashable {
             lines.filter { !$0.trimmed.isEmpty }.map { $0.replacingOccurrences(of: "n/N", with: "\(page)/\(pages)") }
         }
     }
-
-    /// Usable unless switched off.
-    public var isUsable: Bool { inactive != true }
-}
-
-public extension Brand {
-    /// Where New Brand starts when no brand is selected: the fonts that ship with the app.
-    static let template = Brand(name: "New Brand", primary: "#1F5F6B", secondary: "#2B3BFF", ink: "#0A0A0A",
-                                bodyFont: "Hanken Grotesk", monoFont: "Martian Mono")
 }
 
 /// The user's brands in one JSON file (usable or not: Settings shows all).
@@ -57,7 +52,7 @@ public struct BrandStore {
         all = data.flatMap { try? JSONDecoder().decode([Brand].self, from: $0) } ?? []
     }
 
-    public var usable: [Brand] { all.filter(\.isUsable) }
+    public var usable: [Brand] { all.filter { $0.inactive != true } }
 
     public func brand(id: String) -> Brand? { all.first { $0.id == id } }
 

@@ -50,7 +50,7 @@ private struct BrandSettings: View {
             VStack(alignment: .leading) {
                 List(library.store.all, selection: $selection) { brand in
                     Text(brand.name)
-                        .foregroundStyle(brand.isUsable ? .primary : .secondary)
+                        .foregroundStyle(brand.inactive == true ? .secondary : .primary)
                 }
                 Button("New Brand", systemImage: "plus") { copySelected() }
                     .padding([.leading, .bottom], 8)
@@ -69,9 +69,8 @@ private struct BrandSettings: View {
             draft = selection.flatMap { library.store.brand(id: $0) }
         }
         .onChange(of: library.store.all) {
-            if let id = selection, library.store.brand(id: id) == nil {
-                selection = nil
-            }
+            // A deleted brand's selection (and form) goes.
+            selection = selection.flatMap { library.store.brand(id: $0)?.id }
         }
     }
 

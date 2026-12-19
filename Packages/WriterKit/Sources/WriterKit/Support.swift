@@ -8,6 +8,12 @@ public extension String {
     }
 
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// "#RRGGBB" as [red, green, blue] (0–255; black for anything else).
+    var rgb: [Int] {
+        let v = Int(dropFirst(), radix: 16) ?? 0
+        return [v >> 16 & 0xFF, v >> 8 & 0xFF, v & 0xFF]
+    }
 }
 
 extension NSRegularExpression {
