@@ -53,15 +53,12 @@ final class BrandLibrary: ObservableObject {
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options),
               let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let (width, height) = (image.width, image.height)
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: sRGB,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        guard drawn else { return nil }
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: sRGB,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // A copy of the drawn pixels (row by row, 4 bytes each, as laid out above).
+        guard let bytes = context.makeImage()?.dataProvider?.data as Data? else { return nil }
         return stride(from: 0, to: bytes.count, by: 4).map { i in
             bytes[i..<i + 4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         }

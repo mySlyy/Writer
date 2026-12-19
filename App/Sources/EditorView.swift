@@ -19,10 +19,7 @@ struct EditorView: View {
 
     /// Picking a brand also makes it the default for new windows.
     private var brandID: Binding<String> {
-        Binding { picked?.id ?? "" } set: {
-            windowBrand = $0
-            defaultBrand = $0
-        }
+        Binding { picked?.id ?? "" } set: { (windowBrand, defaultBrand) = ($0, $0) }
     }
 
     private var brand: Brand? { applyBranding ? picked : nil }

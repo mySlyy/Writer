@@ -1,4 +1,4 @@
-Slyy Writer 0.1.6
+Slyy Writer 0.1.7
 
-- Refresh Colours from Website finds the logo on sites built by JavaScript (e.g. re-cloud.io), where the page
-  itself names no logo: the colours now come from the brand's logo instead of a generic theme colour.
+- Double-click the divider between the editor and the preview: both halves go back to 50/50.
+- Settings → Brands: the Refresh button says "Refreshing…" while it reads the website.

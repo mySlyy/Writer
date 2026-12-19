@@ -104,11 +104,9 @@ private struct BrandForm: View {
                 TextField("Website", text: $brand.website)
                 HStack {
                     Spacer()
-                    if refreshing {
-                        ProgressView()
-                            .controlSize(.small)
+                    Button(refreshing ? "Refreshing…" : "Refresh Colours from Website", systemImage: "arrow.clockwise") {
+                        refreshColours()
                     }
-                    Button("Refresh Colours from Website", systemImage: "arrow.clockwise") { refreshColours() }
                         .disabled(refreshing || websiteURL(brand.website) == nil)
                 }
                 colour("Headings colour", $brand.primary)
