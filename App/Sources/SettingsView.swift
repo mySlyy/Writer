@@ -61,8 +61,10 @@ private struct BrandSettings: View {
                     .padding([.leading, .bottom], 8)
             }
             .frame(minWidth: 170, maxWidth: 210)
-            if let brand = Binding($draft) {
-                BrandForm(brand: brand)
+            if let shown = draft {
+                // Not Binding($draft): that force-unwraps, and crashed when a deleted or deselected brand set draft
+                // to nil while its form was still on screen.
+                BrandForm(brand: Binding { draft ?? shown } set: { draft = $0 })
             } else {
                 Text("Choose a brand")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
