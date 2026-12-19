@@ -9,8 +9,8 @@ fonts, logo, header and footer.
   switch off or delete). The brand you last picked sticks for new windows; Slyy if it is switched off or deleted.
 - **Fonts ship with the app**; an imported brand's fonts are copied once at approval. Nothing loads from Google.
 - **Apply branding** in the toolbar switches the brand's look, header and footer on or off.
-- **Export PDF** (A4, header, footer and page numbers on every page) and **Share** the .md or the PDF by the
-  default mail app, or with Slyy Mailr (Settings → General).
+- **Export PDF** (A4, header, footer and page numbers on every page) writes the PDF to Downloads and opens it;
+  attach it (or the .md) to a mail from there, e.g. in Slyy Mailr.
 - Opens `.md` files by double-click (Settings → General → Open .md Files with Slyy Writer).
 - Prepared for Slyy Haven, the local assistant (`HavenAssistant` in WriterKit; not connected yet).
 

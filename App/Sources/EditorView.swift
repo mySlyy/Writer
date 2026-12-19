@@ -2,13 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WriterKit
 
-/// One document window: Markdown on the left, the rendered page on the right; brand, export and share in the toolbar.
+/// One document window: Markdown on the left, the rendered page on the right; brand and PDF export in the toolbar.
 struct EditorView: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
     @EnvironmentObject private var library: BrandLibrary
     @AppStorage(Prefs.defaultBrand) private var defaultBrand = Brand.slyy.id
-    @AppStorage(Prefs.shareRoute) private var shareRoute = ShareRoute.mailClient
     /// This window's brand and branding switch ("" = the brand last picked in any window, which sticks).
     @SceneStorage("brand") private var windowBrand = ""
     @SceneStorage(Prefs.applyBranding) private var applyBranding = true
@@ -44,11 +43,7 @@ struct EditorView: View {
             }
             Button("Brand from Website…", systemImage: "globe") { addingBrand = true }
             Toggle("Apply branding", isOn: $applyBranding)
-            Button("Export PDF…", systemImage: "doc.richtext") { run(exportPDF) }
-            Menu("Share", systemImage: "square.and.arrow.up") {
-                Button("Markdown File") { run { try await share(pdf: false) } }
-                Button("PDF") { run { try await share(pdf: true) } }
-            }
+            Button("Export PDF", systemImage: "doc.richtext") { run(exportPDF) }
         }
         .sheet(isPresented: $addingBrand) {
             VStack(alignment: .trailing) {
@@ -79,22 +74,12 @@ struct EditorView: View {
         }
     }
 
+    /// The PDF goes to Downloads (named as the document, replacing an earlier export) and opens at once;
+    /// from there it can be attached to a mail.
     private func exportPDF() async throws {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = title + ".pdf"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let url = downloads.appendingPathComponent(title + ".pdf")
         try await PDFExport.export(preview.webView, brand: brand, to: url)
-    }
-
-    /// Attaches the document (as .md, or as a PDF made like Export PDF) to a new mail.
-    private func share(pdf: Bool) async throws {
-        let file = try Sharing.temporaryFile(named: title + (pdf ? ".pdf" : ".md"))
-        if pdf {
-            try await PDFExport.export(preview.webView, brand: brand, to: file)
-        } else {
-            try Data(document.text.utf8).write(to: file)
-        }
-        try await Sharing.send(file, subject: title, route: shareRoute)
+        NSWorkspace.shared.open(url)
     }
 }

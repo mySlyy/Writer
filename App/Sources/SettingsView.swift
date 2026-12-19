@@ -16,14 +16,10 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @EnvironmentObject private var library: BrandLibrary
-    @AppStorage(Prefs.shareRoute) private var shareRoute = ShareRoute.mailClient
     private let haven: HavenAssistant = HavenUnavailable()
 
     var body: some View {
         Form {
-            Picker("Send documents with", selection: $shareRoute) {
-                ForEach(ShareRoute.allCases) { Text($0.title).tag($0) }
-            }
             LabeledContent("Markdown files") {
                 Button("Open .md Files with Slyy Writer") { makeDefaultEditor() }
             }

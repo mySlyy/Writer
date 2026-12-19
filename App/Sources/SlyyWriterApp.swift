@@ -34,7 +34,6 @@ struct SlyyWriterApp: App {
 
 /// UserDefaults keys of the settings.
 enum Prefs {
-    static let shareRoute = "shareRoute"
     static let defaultBrand = "defaultBrand"
     static let applyBranding = "applyBranding"
     static let importLogo = "import.logo"
