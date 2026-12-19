@@ -44,6 +44,7 @@ struct EditorView: View {
             Button("Brand from Website…", systemImage: "globe") { addingBrand = true }
             Toggle("Apply branding", isOn: $applyBranding)
             Button("Export PDF", systemImage: "doc.richtext") { run(exportPDF) }
+                .keyboardShortcut("p")
         }
         .sheet(isPresented: $addingBrand) {
             VStack(alignment: .trailing) {
@@ -80,6 +81,11 @@ struct EditorView: View {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         let url = downloads.appendingPathComponent(title + ".pdf")
         try await PDFExport.export(preview.webView, brand: brand, to: url)
-        NSWorkspace.shared.open(url)
+        // Opened in Preview (else the default PDF app).
+        if let viewer = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
+            _ = try await NSWorkspace.shared.open([url], withApplicationAt: viewer, configuration: .init())
+        } else {
+            NSWorkspace.shared.open(url)
+        }
     }
 }

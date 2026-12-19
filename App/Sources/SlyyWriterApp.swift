@@ -20,6 +20,8 @@ struct SlyyWriterApp: App {
                     .keyboardShortcut("u", modifiers: [.command, .option])
                     .disabled(!Self.canUpdate)
             }
+            // ⌘P is Export PDF (opens in Preview, which prints).
+            CommandGroup(replacing: .printItem) {}
         }
         Settings {
             SettingsView()
