@@ -15,10 +15,14 @@ public struct BrandImporter {
     }
 
     public typealias Fetch = (URL) async throws -> String
+    /// A logo image's pixels as 0xRRGGBBAA (the app decodes images); nil when the format can't be read.
+    public typealias LogoPixels = (URL) async throws -> [UInt32]?
     let fetch: Fetch
+    let logoPixels: LogoPixels?
 
-    public init(fetch: @escaping Fetch) {
+    public init(fetch: @escaping Fetch, logoPixels: LogoPixels? = nil) {
         self.fetch = fetch
+        self.logoPixels = logoPixels
     }
 
     public func importBrand(from site: URL, options: Options, now: Date = Date()) async throws -> Brand {
@@ -30,7 +34,7 @@ public struct BrandImporter {
             brand.logoURL = logo.absoluteString
             taken.append("Logo: \(brand.logoURL)")
         }
-        if options.colours, let c = Self.colours(css, home: home) {
+        if options.colours, let c = await brandColours(home: home, css: css, site: site) {
             (brand.primary, brand.secondary, brand.ink) = c
             taken.append("Colours: \(c.0), \(c.1), \(c.2)")
         }
@@ -56,7 +60,40 @@ public struct BrandImporter {
     /// The site's current colours, read as an import reads them (a brand's Refresh in Settings).
     public func colours(of site: URL) async throws -> (primary: String, secondary: String, ink: String)? {
         let (home, css) = try await pageAndStyles(site)
-        return Self.colours(css, home: home)
+        return await brandColours(home: home, css: css, site: site)
+    }
+
+    /// The logo's own colours when it can be read: a site's CSS is often a generic UI palette (simplify-erp.de:
+    /// a UI blue, while its logo is teal and coral). Else, and for the text colour, the CSS.
+    private func brandColours(home: String, css: String, site: URL) async -> (primary: String, secondary: String,
+                                                                               ink: String)? {
+        let fromCSS = Self.colours(css, home: home)
+        guard let logo = Self.logo(home, base: site), let read = logoPixels,
+              let pixels = try? await read(logo), let primary = Self.logoColours(pixels).first else { return fromCSS }
+        let secondary = Self.logoColours(pixels).dropFirst().first ?? fromCSS?.1 ?? primary
+        return (primary, secondary, fromCSS?.2 ?? "#1A1A1A")
+    }
+
+    /// A logo's colours, most used first: opaque pixels that are not white, grey or black, with near shades
+    /// (anti-aliasing) merged into the colour they belong to; colours under 2 % of the logo are left out.
+    static func logoColours(_ pixels: [UInt32]) -> [String] {
+        var counts: [UInt32: Int] = [:]
+        for p in pixels where p & 0xFF > 200 {
+            counts[p >> 8, default: 0] += 1
+        }
+        var picked: [(rgb: [Int], count: Int)] = []
+        for (rgb, n) in counts.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }) {
+            let c = [Int(rgb >> 16 & 0xFF), Int(rgb >> 8 & 0xFF), Int(rgb & 0xFF)]
+            guard c.max()! - c.min()! >= 24, c.min()! < 230 else { continue }
+            if let i = picked.firstIndex(where: { zip($0.rgb, c).map { abs($0 - $1) }.max()! < 40 }) {
+                picked[i].count += n
+            } else {
+                picked.append((c, n))
+            }
+        }
+        let total = counts.values.reduce(0, +)
+        return picked.filter { $0.count * 50 >= total }.sorted { $0.count > $1.count }
+            .map { String(format: "#%02X%02X%02X", $0.rgb[0], $0.rgb[1], $0.rgb[2]) }
     }
 
     /// The home page, and the CSS to read colours and fonts from: the page with its first two stylesheets.

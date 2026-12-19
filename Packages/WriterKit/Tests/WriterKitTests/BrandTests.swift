@@ -53,6 +53,26 @@ final class BrandTests: XCTestCase {
         XCTAssertTrue(brand.isUsable)
     }
 
+    /// The logo's colours win over the CSS's (simplify-erp.de: teal and coral logo, UI-blue stylesheet).
+    func testColoursComeFromTheLogo() async throws {
+        func px(_ rgb: UInt32, _ n: Int) -> [UInt32] { Array(repeating: rgb << 8 | 0xFF, count: n) }
+        var logo: [UInt32] = px(0x284E5F, 60) + px(0xEE5564, 30)
+        logo += px(0xFFFFFF, 5) + px(0x2A505F, 3)
+        logo += px(0x808080, 1) + px(0x00FF00, 1)
+        logo.append(0xFF000000)
+        XCTAssertEqual(BrandImporter.logoColours(logo), ["#284E5F", "#EE5564"], "merged, white/grey/rare/clear out")
+        let base = importer()
+        let withLogo = BrandImporter(fetch: base.fetch) { url in
+            XCTAssertEqual(url.absoluteString, "https://acme.example/img/acme.svg")
+            return logo
+        }
+        let brand = try await withLogo.importBrand(from: site, options: BrandImporter.Options())
+        XCTAssertEqual([brand.primary, brand.secondary, brand.ink], ["#284E5F", "#EE5564", "#222222"])
+        let unreadable = BrandImporter(fetch: base.fetch) { _ in nil }
+        let c = try await unreadable.colours(of: site)
+        XCTAssertEqual(c?.primary, "#D1002A", "an unreadable logo (SVG) falls back to the CSS")
+    }
+
     func testRefreshReadsTheSiteColoursAgain() async throws {
         let c = try await importer().colours(of: site)
         XCTAssertEqual([c?.primary, c?.secondary, c?.ink], ["#D1002A", "#0055AA", "#222222"])
