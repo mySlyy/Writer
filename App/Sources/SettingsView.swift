@@ -188,6 +188,8 @@ struct ImportSettings: View {
         Form {
             Section("Take from the website") {
                 TextField("Website", text: $address, prompt: Text("https://example.com"))
+                Text("Only for brands you may use.")
+                    .foregroundStyle(.secondary)
                 Toggle("Logo", isOn: $logo)
                 Toggle("Colours", isOn: $colours)
                 Toggle("Fonts (only free Google Fonts)", isOn: $fonts)
