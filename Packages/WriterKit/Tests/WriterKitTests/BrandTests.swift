@@ -75,7 +75,7 @@ final class BrandTests: XCTestCase {
     func testStoreKeepsCustomBrandsAndApprovals() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "/brands.json")
         var store = BrandStore(file: file)
-        XCTAssertEqual(store.all.map(\.id), ["simplify-erp", "slyy"])
+        XCTAssertEqual(store.all.map(\.id), ["slyy"])
         var brand = Brand(name: "ACME", primary: "#D1002A", secondary: "#0055AA",
                           approval: Approval(url: "https://acme.example", date: Date(timeIntervalSince1970: 0),
                                              taken: ["Name: ACME"]))
@@ -85,7 +85,7 @@ final class BrandTests: XCTestCase {
         brand.approval?.revoked = Date()
         try store.save(brand)
         XCTAssertEqual(BrandStore(file: file).custom.first?.approval?.taken, ["Name: ACME"], "the record stays")
-        XCTAssertEqual(BrandStore(file: file).usable.map(\.id), ["simplify-erp", "slyy"], "revoked: not usable")
+        XCTAssertEqual(BrandStore(file: file).usable.map(\.id), ["slyy"], "revoked: not usable")
         try store.remove(id: brand.id)
         XCTAssertEqual(BrandStore(file: file).custom, [])
     }
@@ -93,20 +93,22 @@ final class BrandTests: XCTestCase {
     func testPageTemplate() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["Source Sans Pro_200-900.ttf", "Fira Code_400.woff2", "Comic Neue_400.ttf", "notes.txt"] {
+        for name in ["Hanken Grotesk_200-900.ttf", "Martian Mono_400.woff2", "Comic Neue_400.ttf", "notes.txt"] {
             try Data([1, 2, 3]).write(to: folder.appendingPathComponent(name))
         }
-        let html = PageTemplate.html(markdown: "# Hi", title: "A<B", brand: .simplifyERP,
-                                     fonts: FontLibrary(folders: [folder]))
+        let acme = Brand(name: "ACME", primary: "#0077B5", secondary: "#005A8C", bodyFont: "Hanken Grotesk",
+                         monoFont: "Martian Mono", logoURL: "https://acme.example/logo.webp",
+                         footerLines: ["ACME GmbH · Hauptstraße 1, 10115 Berlin", "Telefon: +49 30 123456"])
+        let html = PageTemplate.html(markdown: "# Hi", title: "A<B", brand: acme, fonts: FontLibrary(folders: [folder]))
         XCTAssertTrue(html.contains("<title>A&lt;B</title>"))
-        XCTAssertTrue(html.contains("@font-face { font-family: 'Source Sans Pro'; font-weight: 200 900; "
+        XCTAssertTrue(html.contains("@font-face { font-family: 'Hanken Grotesk'; font-weight: 200 900; "
                                     + "src: url(data:font/ttf;base64,AQID); }"))
-        XCTAssertTrue(html.contains("font-family: 'Fira Code'; font-weight: 400; src: url(data:font/woff2;base64,AQID)"))
+        XCTAssertTrue(html.contains("font-family: 'Martian Mono'; font-weight: 400; src: url(data:font/woff2;base64,AQID)"))
         XCTAssertFalse(html.contains("Comic Neue") || html.contains("googleapis"),
                        "only the brand's fonts, nothing from Google")
         XCTAssertTrue(html.contains("--primary: #0077B5"))
-        XCTAssertTrue(html.contains("<img src=\"https://simplify-erp.de/images/brand/simplify-erp-logo.webp\""))
-        XCTAssertTrue(html.contains("<div>Telefon: +49-711-7947-2394 · E-Mail: kontakt@simplify-erp.de</div>"))
+        XCTAssertTrue(html.contains("<img src=\"https://acme.example/logo.webp\""))
+        XCTAssertTrue(html.contains("<div>Telefon: +49 30 123456</div>"))
         XCTAssertTrue(html.contains("<h1>Hi</h1>"))
         let plain = PageTemplate.html(markdown: "x", title: "x", brand: nil)
         XCTAssertFalse(plain.contains("class=\"brand\"") || plain.contains("googleapis"))

@@ -170,8 +170,10 @@ private struct BrandForm: View {
 
 // MARK: Import
 
-/// A brand from a website: the toggles say what to take; nothing is kept until the user approves it.
-private struct ImportSettings: View {
+/// A brand from a website link: the toggles say what to take; nothing is kept until the user approves it.
+/// In Settings → Import, and from a window's toolbar (`approved` then picks the brand there).
+struct ImportSettings: View {
+    var approved: (Brand) -> Void = { _ in }
     @EnvironmentObject private var library: BrandLibrary
     @AppStorage(Prefs.importLogo) private var logo = true
     @AppStorage(Prefs.importColours) private var colours = true
@@ -211,7 +213,10 @@ private struct ImportSettings: View {
                 if approved {
                     var brand = brand
                     brand.approval?.date = .now
-                    Task { await library.approve(brand) }
+                    Task {
+                        await library.approve(brand)
+                        approved(brand)
+                    }
                 }
                 pending = nil
             }

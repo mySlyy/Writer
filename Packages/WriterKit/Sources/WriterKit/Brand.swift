@@ -63,15 +63,7 @@ public extension Brand {
     /// Slyy: Mailr's look (petrol signature colour, Slyy blue links, Hanken Grotesk + Martian Mono).
     static let slyy = Brand(id: "slyy", name: "Slyy", website: "https://slyy.ai", primary: "#1F5F6B",
                             secondary: "#2B3BFF", ink: "#0A0A0A", bodyFont: "Hanken Grotesk", monoFont: "Martian Mono")
-    /// Simplify-ERP™ as published on simplify-erp.de (stylesheet, logo, Impressum), read December 2026.
-    static let simplifyERP = Brand(
-        id: "simplify-erp", name: "Simplify-ERP™", website: "https://simplify-erp.de", primary: "#0077B5",
-        secondary: "#005A8C", ink: "#0F172A", bodyFont: "Source Sans Pro", monoFont: "Fira Code",
-        logoURL: "https://simplify-erp.de/images/brand/simplify-erp-logo.webp",
-        footerLines: ["Simplify-ERP™ eine Marke der Wapsol GmbH · Industriestrasse 24b, D-70565 Stuttgart",
-                      "Telefon: +49-711-7947-2394 · E-Mail: kontakt@simplify-erp.de",
-                      "Handelsregister: Amtsgericht Stuttgart · HRB 22736 · USt-IdNr.: DE215101721"])
-    static let builtIn = [simplifyERP, slyy]
+    static let builtIn = [slyy]
 }
 
 /// The user's brands in one JSON file; built-in brands are not stored, only imported and edited ones.

@@ -14,6 +14,7 @@ struct EditorView: View {
     @SceneStorage(Prefs.applyBranding) private var applyBranding = true
     @State private var preview = PreviewHandle()
     @State private var problem: String?
+    @State private var addingBrand = false
 
     private var brandID: Binding<String> {
         Binding { windowBrand.isEmpty ? defaultBrand : windowBrand } set: { windowBrand = $0 }
@@ -38,12 +39,25 @@ struct EditorView: View {
             Picker("Brand", selection: brandID) {
                 ForEach(library.store.usable) { Text($0.name).tag($0.id) }
             }
+            Button("Brand from Website…", systemImage: "globe") { addingBrand = true }
             Toggle("Apply branding", isOn: $applyBranding)
             Button("Export PDF…", systemImage: "doc.richtext") { run(exportPDF) }
             Menu("Share", systemImage: "square.and.arrow.up") {
                 Button("Markdown File") { run { try await share(pdf: false) } }
                 Button("PDF") { run { try await share(pdf: true) } }
             }
+        }
+        .sheet(isPresented: $addingBrand) {
+            VStack(alignment: .trailing) {
+                ImportSettings { brand in
+                    windowBrand = brand.id
+                    addingBrand = false
+                }
+                Button("Close") { addingBrand = false }
+                    .keyboardShortcut(.cancelAction)
+                    .padding()
+            }
+            .frame(width: 520, height: 400)
         }
         .alert("Slyy Writer", isPresented: Binding { problem != nil } set: { _ in problem = nil }) {
             Button("OK") {}
