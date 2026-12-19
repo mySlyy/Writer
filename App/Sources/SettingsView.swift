@@ -128,6 +128,7 @@ private struct BrandForm: View {
                 TextField("Logo URL", text: $brand.logoURL)
                 TextField("Footer lines", text: footer, axis: .vertical)
                     .lineLimit(3...8)
+                    .multilineTextAlignment(.leading)
             }
             .disabled(brand.isBuiltIn)
             if !brand.isBuiltIn {
