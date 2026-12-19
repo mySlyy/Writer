@@ -11,6 +11,12 @@ struct SettingsView: View {
                 .tabItem { Label("Brands", systemImage: "paintpalette") }
         }
         .frame(width: 680, height: 640)
+        .background {
+            // Settings windows ignore Esc by default; a sheet on top keeps its own Cancel.
+            Button("Close") { NSApp.keyWindow?.performClose(nil) }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+        }
     }
 }
 
