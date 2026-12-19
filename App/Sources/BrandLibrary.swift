@@ -24,16 +24,17 @@ final class BrandLibrary: ObservableObject {
     }()
 
     func save(_ brand: Brand) {
-        do {
-            try store.save(brand)
-        } catch {
-            self.error = error.localizedDescription
-        }
+        change { try $0.save(brand) }
     }
 
     func remove(_ brand: Brand) {
+        change { try $0.remove(id: brand.id) }
+    }
+
+    /// A change to the stored brands; a failure (e.g. a full disk) shows in Settings.
+    private func change(_ work: (inout BrandStore) throws -> Void) {
         do {
-            try store.remove(id: brand.id)
+            try work(&store)
         } catch {
             self.error = error.localizedDescription
         }

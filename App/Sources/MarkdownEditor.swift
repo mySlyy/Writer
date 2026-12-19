@@ -28,9 +28,7 @@ struct MarkdownEditor: NSViewRepresentable {
         Self.colour(view, brand: brand)
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: MarkdownEditor
@@ -58,18 +56,14 @@ struct MarkdownEditor: NSViewRepresentable {
         storage.beginEditing()
         storage.setAttributes(plain, range: NSRange(location: 0, length: storage.length))
         for (range, mark) in Markdown.marks(storage.string) {
-            switch mark {
-            case .heading:
-                storage.addAttributes([.foregroundColor: primary, .font: bold], range: range)
-            case .quote:
-                storage.addAttribute(.foregroundColor, value: primary, range: range)
-            case .code:
-                storage.addAttributes([.foregroundColor: primary, .backgroundColor: tint], range: range)
-            case .listMarker:
-                storage.addAttributes([.foregroundColor: secondary, .font: bold], range: range)
-            case .emphasis, .link:
-                storage.addAttribute(.foregroundColor, value: secondary, range: range)
+            let style: [NSAttributedString.Key: Any] = switch mark {
+            case .heading: [.foregroundColor: primary, .font: bold]
+            case .quote: [.foregroundColor: primary]
+            case .code: [.foregroundColor: primary, .backgroundColor: tint]
+            case .listMarker: [.foregroundColor: secondary, .font: bold]
+            case .emphasis, .link: [.foregroundColor: secondary]
             }
+            storage.addAttributes(style, range: range)
         }
         storage.endEditing()
         view.typingAttributes = plain

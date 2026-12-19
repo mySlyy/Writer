@@ -24,33 +24,32 @@ public enum Markdown {
         }
         while i < lines.endIndex {
             let line = lines[i], trimmed = line.trimmed
-            let isFence = trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~")
-            let startsTable = i + 1 < lines.endIndex && line.contains("|") && lines[i + 1].contains("|")
-                && tableRule.groups(lines[i + 1]) != nil
-            if !isFence, !trimmed.isEmpty, heading.groups(line) == nil, rule.groups(line) == nil,
-               !trimmed.hasPrefix(">"), listItem.groups(line) == nil, !startsTable {
+            var html = ""
+            if trimmed.isEmpty {
+                i += 1
+            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                i = fence(lines, from: i, into: &html)
+            } else if let g = heading.groups(line) {
+                html = "<h\(g[1].count)>\(inline(g[2]))</h\(g[1].count)>\n"
+                i += 1
+            } else if rule.groups(line) != nil {
+                html = "<hr>\n"
+                i += 1
+            } else if trimmed.hasPrefix(">") {
+                i = quote(lines, from: i, into: &html)
+            } else if i + 1 < lines.endIndex, line.contains("|"), lines[i + 1].contains("|"),
+                      tableRule.groups(lines[i + 1]) != nil {
+                i = table(lines, from: i, into: &html)
+            } else if listItem.groups(line) != nil {
+                i = list(lines, from: i, into: &html)
+            } else {
                 para.append(line)
                 i += 1
                 continue
             }
+            // A block or a blank line ends the paragraph before it.
             flush()
-            if trimmed.isEmpty {
-                i += 1
-            } else if isFence {
-                i = fence(lines, from: i, into: &out)
-            } else if let g = heading.groups(line) {
-                out += "<h\(g[1].count)>\(inline(g[2]))</h\(g[1].count)>\n"
-                i += 1
-            } else if rule.groups(line) != nil {
-                out += "<hr>\n"
-                i += 1
-            } else if trimmed.hasPrefix(">") {
-                i = quote(lines, from: i, into: &out)
-            } else if startsTable {
-                i = table(lines, from: i, into: &out)
-            } else {
-                i = list(lines, from: i, into: &out)
-            }
+            out += html
         }
         flush()
         return out
@@ -189,7 +188,7 @@ public enum Markdown {
         s = link.replacing(in: s) { park("<a href=\"\(safe($0[2]))\"\(title($0[3]))>\(emphasis($0[1]))</a>") }
         s = autoLink.replacing(in: s) { park("<a href=\"\($0[1])\">\($0[1])</a>") }
         s = bareURL.replacing(in: s) { park("<a href=\"\($0[1])\">\($0[1])</a>") }
-        s = hardBreak.replacing(in: emphasis(s), with: "<br>\n")
+        s = hardBreak.replacing(in: emphasis(s)) { _ in "<br>\n" }
         func unpark(_ t: String) -> String { placeholder.replacing(in: t) { unpark(parked[Int($0[1])!]) } }
         return unpark(s)
     }

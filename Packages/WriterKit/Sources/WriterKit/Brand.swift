@@ -2,42 +2,27 @@ import Foundation
 
 /// A corporate identity for the preview and the PDF: colours, fonts, logo, footer lines.
 public struct Brand: Codable, Identifiable, Hashable {
-    public var id: String
+    public var id = UUID().uuidString
     public var name: String
-    public var website: String
+    public var website = ""
     /// Headings, rules, table heads (#RRGGBB).
     public var primary: String
     /// Links.
     public var secondary: String
     /// Body text.
-    public var ink: String
+    public var ink = "#1A1A1A"
     /// Font family names (shipped with the app, or copied for brands imported earlier); "" = system font.
-    public var bodyFont: String
-    public var monoFont: String
+    public var bodyFont = ""
+    public var monoFont = ""
     /// https: or data: URL; "" = the brand name as a word mark.
-    public var logoURL: String
+    public var logoURL = ""
     /// The footer's left lines: address, contact and legal lines.
-    public var footerLines: [String]
+    public var footerLines: [String] = []
     /// The footer's middle and right lines; nil: none in the middle, the page number ("n/N") on the right.
     public var footerMiddle: [String]?
     public var footerRight: [String]?
     /// Switched off in Settings: kept, but not offered (nil = active, as for brands stored before the switch).
     public var inactive: Bool?
-
-    public init(id: String = UUID().uuidString, name: String, website: String = "", primary: String,
-                secondary: String, ink: String = "#1A1A1A", bodyFont: String = "", monoFont: String = "",
-                logoURL: String = "", footerLines: [String] = []) {
-        self.id = id
-        self.name = name
-        self.website = website
-        self.primary = primary
-        self.secondary = secondary
-        self.ink = ink
-        self.bodyFont = bodyFont
-        self.monoFont = monoFont
-        self.logoURL = logoURL
-        self.footerLines = footerLines
-    }
 
     /// The footer's left (`footerLines`: address and legal lines), middle and right lines.
     public var footerColumns: [[String]] {
@@ -69,7 +54,7 @@ public struct BrandStore {
     public init(file: URL) {
         self.file = file
         let data = try? Data(contentsOf: file)
-        all = data.flatMap { try? Self.decoder.decode([Brand].self, from: $0) } ?? []
+        all = data.flatMap { try? JSONDecoder().decode([Brand].self, from: $0) } ?? []
     }
 
     public var usable: [Brand] { all.filter(\.isUsable) }
@@ -99,13 +84,6 @@ public struct BrandStore {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(all).write(to: file, options: .atomic)
     }
-
-    private static let decoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .iso8601
-        return d
-    }()
 }

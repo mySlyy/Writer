@@ -44,23 +44,21 @@ struct EditorView: View {
                 }
                 Toggle("Apply branding", isOn: $applyBranding)
             }
-            Button("Export PDF", systemImage: "doc.richtext") { run(exportPDF) }
+            Button("Export PDF", systemImage: "doc.richtext") {
+                Task {
+                    do {
+                        try await exportPDF()
+                    } catch {
+                        problem = error.localizedDescription
+                    }
+                }
+            }
                 .keyboardShortcut("p")
         }
         .alert("Slyy Writer", isPresented: Binding { problem != nil } set: { _ in problem = nil }) {
             Button("OK") {}
         } message: {
             Text(problem ?? "")
-        }
-    }
-
-    private func run(_ action: @escaping () async throws -> Void) {
-        Task {
-            do {
-                try await action()
-            } catch {
-                problem = error.localizedDescription
-            }
         }
     }
 

@@ -16,11 +16,6 @@ extension NSRegularExpression {
         try! self.init(pattern: pattern)
     }
 
-    /// Every match replaced by `template` ($1 … for the groups).
-    func replacing(in s: String, with template: String) -> String {
-        stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
-    }
-
     /// Every match replaced by what `f` makes of its groups ([0] the whole match; "" for a group that didn't take part).
     func replacing(in s: String, using f: ([String]) -> String) -> String {
         let ns = s as NSString
@@ -35,8 +30,7 @@ extension NSRegularExpression {
 
     /// The groups of the first match, or nil.
     func groups(_ s: String) -> [String]? {
-        let ns = s as NSString
-        return firstMatch(in: s, range: NSRange(location: 0, length: ns.length)).map { Self.groups(of: $0, in: ns) }
+        allGroups(s).first
     }
 
     /// The groups of every match.

@@ -27,11 +27,11 @@ struct SlyyWriterApp: App {
             SettingsView()
                 .environmentObject(library)
         }
+        .windowResizability(.contentMinSize)
     }
 
     private static var canUpdate: Bool {
-        let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
-        return !key.trimmingCharacters(in: .whitespaces).isEmpty
+        !(Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? "").trimmed.isEmpty
     }
 }
 

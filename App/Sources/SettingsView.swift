@@ -10,7 +10,7 @@ struct SettingsView: View {
             BrandSettings()
                 .tabItem { Label("Brands", systemImage: "paintpalette") }
         }
-        .frame(width: 680, height: 640)
+        .frame(minWidth: 680, idealWidth: 760, minHeight: 560, idealHeight: 680)
         .background {
             // Settings windows ignore Esc by default; a sheet on top keeps its own Cancel.
             Button("Close") { NSApp.keyWindow?.performClose(nil) }
@@ -21,24 +21,21 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
-    @EnvironmentObject private var library: BrandLibrary
     private let haven: HavenAssistant = HavenUnavailable()
 
     var body: some View {
         Form {
             LabeledContent("Markdown files") {
-                Button("Open .md Files with Slyy Writer") { makeDefaultEditor() }
+                Button("Open .md Files with Slyy Writer") {
+                    // Double-clicked .md files open here (macOS asks the user to confirm).
+                    Task {
+                        try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: .markdownText)
+                    }
+                }
             }
             LabeledContent("Slyy Haven", value: haven.isAvailable ? "Connected" : "Not connected yet")
         }
         .formStyle(.grouped)
-    }
-
-    /// Double-clicked .md files open here (macOS asks the user to confirm).
-    private func makeDefaultEditor() {
-        Task {
-            try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: .markdownText)
-        }
     }
 }
 
@@ -159,7 +156,9 @@ private struct BrandForm: View {
     private func colour(_ label: String, _ hex: Binding<String>) -> some View {
         HStack {
             TextField(label, text: hex, prompt: Text("#RRGGBB"))
-            Swatch(hex: hex.wrappedValue)
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color(nsColor: NSColor(hex: hex.wrappedValue)))
+                .frame(width: 18, height: 18)
         }
     }
 
@@ -189,14 +188,4 @@ private struct BrandForm: View {
 private func websiteURL(_ text: String) -> URL? {
     let text = text.trimmed
     return URL(string: text.contains("://") ? text : "https://" + text).flatMap { $0.host == nil ? nil : $0 }
-}
-
-private struct Swatch: View {
-    let hex: String
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 3)
-            .fill(Color(nsColor: NSColor(hex: hex)))
-            .frame(width: 18, height: 18)
-    }
 }

@@ -16,8 +16,7 @@ enum PDFExport {
         let pages = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: pages) }
         try await printPages(webView, window: window, to: pages)
-        let logo = await logoImage(brand)
-        try stamp(pages, brand: brand, logo: logo, to: url)
+        try stamp(pages, brand: brand, logo: await logoImage(brand), to: url)
     }
 
     private static func printPages(_ webView: WKWebView, window: NSWindow, to url: URL) async throws {
@@ -52,7 +51,6 @@ enum PDFExport {
               let context = CGContext(url as CFURL, mediaBox: &box, nil) else { throw CocoaError(.fileWriteUnknown) }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         defer { NSGraphicsContext.current = nil }
-        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.5), .foregroundColor: NSColor.gray]
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
             context.beginPDFPage(nil)
@@ -62,7 +60,7 @@ enum PDFExport {
             }
             let (number, pages) = (index + 1, document.pageCount)
             let parts = brand?.footerParts(page: number, of: pages) ?? [[], [], ["\(number)/\(pages)"]]
-            footer(box, parts, rule: brand.map { NSColor(hex: $0.primary) }, attributes: small)
+            footer(box, parts, rule: brand.map { NSColor(hex: $0.primary) })
             context.endPDFPage()
         }
         context.closePDF()
@@ -84,14 +82,14 @@ enum PDFExport {
     }
 
     /// Left, centred and right parts, top-aligned, under a thin `rule` line in the brand's colour.
-    private static func footer(_ box: CGRect, _ parts: [[String]], rule: NSColor?,
-                               attributes: [NSAttributedString.Key: Any]) {
+    private static func footer(_ box: CGRect, _ parts: [[String]], rule: NSColor?) {
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.5), .foregroundColor: NSColor.gray]
         let rows = parts.map(\.count).max() ?? 0
         guard rows > 0 else { return }
         let width = box.width - 2 * side
         for (column, lines) in parts.enumerated() {
             for (row, line) in lines.enumerated() {
-                let text = NSAttributedString(string: line, attributes: attributes)
+                let text = NSAttributedString(string: line, attributes: small)
                 let x = side + (width - text.size().width) * CGFloat(column) / 2
                 text.draw(at: NSPoint(x: x, y: 30 + CGFloat(rows - 1 - row) * 10))
             }
