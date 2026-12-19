@@ -123,11 +123,19 @@ private struct BrandForm: View {
                 TextField("Text font", text: $brand.bodyFont)
                 TextField("Code font", text: $brand.monoFont)
                 TextField("Logo URL", text: $brand.logoURL)
-                let parts: [LocalizedStringKey] = ["Footer left", "Footer middle", "Footer right"]
-                ForEach(0..<3, id: \.self) { column in
-                    TextField(parts[column], text: footer(column), axis: .vertical)
-                        .lineLimit(2...8)
-                        .multilineTextAlignment(.leading)
+                // One row, three columns, each aligned as it prints: left, centred, right.
+                LabeledContent("Footer") {
+                    let parts: [LocalizedStringKey] = ["Left", "Middle", "Right"]
+                    let alignments: [TextAlignment] = [.leading, .center, .trailing]
+                    HStack(alignment: .top) {
+                        ForEach(0..<3, id: \.self) { column in
+                            TextField(parts[column], text: footer(column), prompt: Text(parts[column]), axis: .vertical)
+                                .lineLimit(2...8)
+                                .multilineTextAlignment(alignments[column])
+                                .textFieldStyle(.roundedBorder)
+                                .labelsHidden()
+                        }
+                    }
                 }
             }
             Toggle("Active (offered in the brand menus)", isOn: Binding { brand.inactive != true } set: { on in
