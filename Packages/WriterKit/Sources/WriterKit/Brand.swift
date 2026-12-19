@@ -20,6 +20,8 @@ public struct Brand: Codable, Identifiable, Hashable {
     public var footerLines: [String]
     /// What was taken from the website, when and from where; nil for built-in and hand-made brands.
     public var approval: Approval?
+    /// Switched off in Settings: kept, but not offered (nil = active, as for brands stored before the switch).
+    public var inactive: Bool?
 
     public init(id: String = UUID().uuidString, name: String, website: String = "", primary: String,
                 secondary: String, ink: String = "#1A1A1A", bodyFont: String = "", monoFont: String = "",
@@ -38,8 +40,8 @@ public struct Brand: Codable, Identifiable, Hashable {
     }
 
     public var isBuiltIn: Bool { Self.builtIn.contains { $0.id == id } }
-    /// Usable unless its approval was revoked (built-in and hand-made brands have none).
-    public var isUsable: Bool { approval?.revoked == nil }
+    /// Usable unless switched off or its approval was revoked (built-in and hand-made brands have none).
+    public var isUsable: Bool { approval?.revoked == nil && inactive != true }
 }
 
 /// The one-time approval of an imported brand: kept with the brand, shown in Settings, revocable.
@@ -82,6 +84,9 @@ public struct BrandStore {
     public var usable: [Brand] { all.filter(\.isUsable) }
 
     public func brand(id: String) -> Brand? { all.first { $0.id == id } }
+
+    /// The brand to use for an id: itself while usable, else Slyy (a deleted or switched-off default falls back).
+    public func usableBrand(id: String) -> Brand { usable.first { $0.id == id } ?? .slyy }
 
     /// Adds or replaces a brand (by id) and writes the file.
     public mutating func save(_ brand: Brand) throws {

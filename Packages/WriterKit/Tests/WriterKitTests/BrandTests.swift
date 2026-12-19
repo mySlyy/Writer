@@ -111,6 +111,11 @@ final class BrandTests: XCTestCase {
         try store.save(brand)
         XCTAssertEqual(BrandStore(file: file).custom.first?.approval?.taken, ["Name: ACME"], "the record stays")
         XCTAssertEqual(BrandStore(file: file).usable.map(\.id), ["slyy"], "revoked: not usable")
+        XCTAssertEqual(store.usableBrand(id: brand.id).id, "slyy", "a revoked default falls back to Slyy")
+        brand.approval?.revoked = nil
+        brand.inactive = true
+        try store.save(brand)
+        XCTAssertEqual(BrandStore(file: file).usable.map(\.id), ["slyy"], "switched off: kept, not offered")
         try store.remove(id: brand.id)
         XCTAssertEqual(BrandStore(file: file).custom, [])
     }

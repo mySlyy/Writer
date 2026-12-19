@@ -9,21 +9,24 @@ struct EditorView: View {
     @EnvironmentObject private var library: BrandLibrary
     @AppStorage(Prefs.defaultBrand) private var defaultBrand = Brand.slyy.id
     @AppStorage(Prefs.shareRoute) private var shareRoute = ShareRoute.mailClient
-    /// This window's brand and branding switch ("" = the default brand from Settings).
+    /// This window's brand and branding switch ("" = the brand last picked in any window, which sticks).
     @SceneStorage("brand") private var windowBrand = ""
     @SceneStorage(Prefs.applyBranding) private var applyBranding = true
     @State private var preview = PreviewHandle()
     @State private var problem: String?
     @State private var addingBrand = false
 
+    /// Picking a brand also makes it the default for new windows; a deleted or switched-off one falls back to Slyy.
     private var brandID: Binding<String> {
-        Binding { windowBrand.isEmpty ? defaultBrand : windowBrand } set: { windowBrand = $0 }
+        Binding {
+            library.store.usableBrand(id: windowBrand.isEmpty ? defaultBrand : windowBrand).id
+        } set: {
+            windowBrand = $0
+            defaultBrand = $0
+        }
     }
 
-    private var brand: Brand? {
-        guard applyBranding, let brand = library.store.brand(id: brandID.wrappedValue), brand.isUsable else { return nil }
-        return brand
-    }
+    private var brand: Brand? { applyBranding ? library.store.usableBrand(id: brandID.wrappedValue) : nil }
 
     private var title: String { fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled" }
 
@@ -50,7 +53,7 @@ struct EditorView: View {
         .sheet(isPresented: $addingBrand) {
             VStack(alignment: .trailing) {
                 ImportSettings { brand in
-                    windowBrand = brand.id
+                    brandID.wrappedValue = brand.id
                     addingBrand = false
                 }
                 Button("Close") { addingBrand = false }

@@ -9,26 +9,20 @@ struct SettingsView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             BrandSettings()
                 .tabItem { Label("Brands", systemImage: "paintpalette") }
-            ImportSettings()
-                .tabItem { Label("Import", systemImage: "globe") }
         }
-        .frame(width: 640, height: 480)
+        .frame(width: 680, height: 640)
     }
 }
 
 private struct GeneralSettings: View {
     @EnvironmentObject private var library: BrandLibrary
     @AppStorage(Prefs.shareRoute) private var shareRoute = ShareRoute.mailClient
-    @AppStorage(Prefs.defaultBrand) private var defaultBrand = Brand.slyy.id
     private let haven: HavenAssistant = HavenUnavailable()
 
     var body: some View {
         Form {
             Picker("Send documents with", selection: $shareRoute) {
                 ForEach(ShareRoute.allCases) { Text($0.title).tag($0) }
-            }
-            Picker("Brand for new windows", selection: $defaultBrand) {
-                ForEach(library.store.usable) { Text($0.name).tag($0.id) }
             }
             LabeledContent("Markdown files") {
                 Button("Open .md Files with Slyy Writer") { makeDefaultEditor() }
@@ -48,13 +42,23 @@ private struct GeneralSettings: View {
 
 // MARK: Brands
 
-/// All brands; built-in ones read only. "New Brand" copies the selected one to edit.
+/// A brand from your website link on top; below, all brands (built-in ones read only). "New Brand" copies the
+/// selected one to edit.
 private struct BrandSettings: View {
     @EnvironmentObject private var library: BrandLibrary
     @State private var selection: String?
     @State private var draft: Brand?
 
     var body: some View {
+        VStack(spacing: 0) {
+            ImportSettings { selection = $0.id }
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            brands
+        }
+    }
+
+    private var brands: some View {
         HSplitView {
             VStack(alignment: .leading) {
                 List(library.store.all, selection: $selection) { brand in
@@ -125,6 +129,12 @@ private struct BrandForm: View {
                     .lineLimit(3...8)
             }
             .disabled(brand.isBuiltIn)
+            if !brand.isBuiltIn {
+                Toggle("Active (offered in the brand menus)", isOn: Binding { brand.inactive != true } set: { on in
+                    brand.inactive = on ? nil : true
+                    library.save(brand)
+                })
+            }
             if let approval = brand.approval {
                 approvalSection(approval)
             }
@@ -209,7 +219,7 @@ private func websiteURL(_ text: String) -> URL? {
 }
 
 /// A brand from a website link: the toggles say what to take; nothing is kept until the user approves it.
-/// In Settings → Import, and from a window's toolbar (`onApproved` then picks the brand there).
+/// On top of Settings → Brands, and from a window's toolbar (`onApproved` then picks the new brand there).
 struct ImportSettings: View {
     var onApproved: (Brand) -> Void = { _ in }
     @EnvironmentObject private var library: BrandLibrary
@@ -224,14 +234,17 @@ struct ImportSettings: View {
 
     var body: some View {
         Form {
-            Section("Take from the website") {
+            Section("Your brand from your website") {
                 TextField("Website", text: $address, prompt: Text("https://example.com"))
                 Text("Only for brands you may use.")
                     .foregroundStyle(.secondary)
-                Toggle("Logo", isOn: $logo)
-                Toggle("Colours", isOn: $colours)
-                Toggle("Fonts (only free Google Fonts)", isOn: $fonts)
-                Toggle("Footer details (address, contact, legal lines from the imprint)", isOn: $footer)
+                HStack {
+                    Toggle("Logo", isOn: $logo)
+                    Toggle("Colours", isOn: $colours)
+                    Toggle("Free fonts", isOn: $fonts)
+                    Toggle("Imprint lines", isOn: $footer)
+                }
+                .toggleStyle(.checkbox)
             }
             HStack {
                 if let problem {
