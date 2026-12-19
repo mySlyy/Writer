@@ -95,6 +95,7 @@ private struct BrandSettings: View {
 private struct BrandForm: View {
     @Binding var brand: Brand
     @EnvironmentObject private var library: BrandLibrary
+    @State private var refreshing = false
 
     private var footer: Binding<String> {
         Binding { brand.footerLines.joined(separator: "\n") } set: { brand.footerLines = $0.components(separatedBy: "\n") }
@@ -105,11 +106,20 @@ private struct BrandForm: View {
             Section(brand.isBuiltIn ? "Built-in brand (read only)" : "Brand") {
                 TextField("Name", text: $brand.name)
                 TextField("Website", text: $brand.website)
+                HStack {
+                    Spacer()
+                    if refreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Button("Refresh Colours from Website", systemImage: "arrow.clockwise") { refreshColours() }
+                        .disabled(refreshing || websiteURL(brand.website) == nil)
+                }
                 colour("Headings colour", $brand.primary)
                 colour("Link colour", $brand.secondary)
                 colour("Text colour", $brand.ink)
-                TextField("Text font (Google Fonts)", text: $brand.bodyFont)
-                TextField("Code font (Google Fonts)", text: $brand.monoFont)
+                TextField("Text font", text: $brand.bodyFont)
+                TextField("Code font", text: $brand.monoFont)
                 TextField("Logo URL", text: $brand.logoURL)
                 TextField("Footer lines", text: footer, axis: .vertical)
                     .lineLimit(3...8)
@@ -159,6 +169,28 @@ private struct BrandForm: View {
         }
     }
 
+    /// The website's colours as they are today, into the form (kept with Save); the approval record notes it.
+    private func refreshColours() {
+        guard let site = websiteURL(brand.website) else { return }
+        refreshing = true
+        library.error = nil
+        Task {
+            do {
+                if let c = try await BrandLibrary.importer.colours(of: site) {
+                    (brand.primary, brand.secondary, brand.ink) = c
+                    let day = Date.now.formatted(date: .abbreviated, time: .omitted)
+                    brand.approval?.taken.removeAll { $0.hasPrefix("Colours:") }
+                    brand.approval?.taken.append("Colours: \(c.primary), \(c.secondary), \(c.ink) (refreshed \(day))")
+                } else {
+                    library.error = String(localized: "No colours found on \(site.absoluteString).")
+                }
+            } catch {
+                library.error = error.localizedDescription
+            }
+            refreshing = false
+        }
+    }
+
     private func setApproval(revoked: Date?) {
         brand.approval?.revoked = revoked
         if revoked == nil {
@@ -169,6 +201,12 @@ private struct BrandForm: View {
 }
 
 // MARK: Import
+
+/// A typed website ("example.com" or a full link) as a URL with a host; nil if it has none.
+private func websiteURL(_ text: String) -> URL? {
+    let text = text.trimmed
+    return URL(string: text.contains("://") ? text : "https://" + text).flatMap { $0.host == nil ? nil : $0 }
+}
 
 /// A brand from a website link: the toggles say what to take; nothing is kept until the user approves it.
 /// In Settings → Import, and from a window's toolbar (`onApproved` then picks the brand there).
@@ -228,8 +266,7 @@ struct ImportSettings: View {
     private func read() {
         var options = BrandImporter.Options()
         (options.logo, options.colours, options.fonts, options.footer) = (logo, colours, fonts, footer)
-        let text = address.trimmed
-        guard let url = URL(string: text.contains("://") ? text : "https://" + text) else { return }
+        guard let url = websiteURL(address) else { return }
         busy = true
         problem = nil
         Task {

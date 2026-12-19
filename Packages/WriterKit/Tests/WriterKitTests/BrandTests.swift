@@ -53,6 +53,11 @@ final class BrandTests: XCTestCase {
         XCTAssertTrue(brand.isUsable)
     }
 
+    func testRefreshReadsTheSiteColoursAgain() async throws {
+        let c = try await importer().colours(of: site)
+        XCTAssertEqual([c?.primary, c?.secondary, c?.ink], ["#D1002A", "#0055AA", "#222222"])
+    }
+
     func testOptionsLimitWhatIsFetchedAndTaken() async throws {
         var fetched: [String] = []
         var options = BrandImporter.Options()

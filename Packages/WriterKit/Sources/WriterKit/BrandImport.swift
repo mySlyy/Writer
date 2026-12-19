@@ -22,16 +22,10 @@ public struct BrandImporter {
     }
 
     public func importBrand(from site: URL, options: Options, now: Date = Date()) async throws -> Brand {
-        let home = try await fetch(site)
+        let (home, css) = try await pageAndStyles(site, styles: options.colours || options.fonts)
         var brand = Brand(name: Self.siteName(home, site: site), website: site.absoluteString,
                           primary: "#333333", secondary: "#333333")
         var taken = ["Name: \(brand.name)"]
-        var css = home
-        if options.colours || options.fonts {
-            for sheet in Self.links(home, base: site, rel: "stylesheet").prefix(2) {
-                css += (try? await fetch(sheet)) ?? ""
-            }
-        }
         if options.logo, let logo = Self.logo(home, base: site) {
             brand.logoURL = logo.absoluteString
             taken.append("Logo: \(brand.logoURL)")
@@ -57,6 +51,22 @@ public struct BrandImporter {
         }
         brand.approval = Approval(url: site.absoluteString, date: now, taken: taken)
         return brand
+    }
+
+    /// The site's current colours, read as an import reads them (a brand's Refresh in Settings).
+    public func colours(of site: URL) async throws -> (primary: String, secondary: String, ink: String)? {
+        let (home, css) = try await pageAndStyles(site)
+        return Self.colours(css, home: home)
+    }
+
+    /// The home page, and the CSS to read colours and fonts from: the page with its first two stylesheets.
+    private func pageAndStyles(_ site: URL, styles: Bool = true) async throws -> (home: String, css: String) {
+        let home = try await fetch(site)
+        var css = home
+        for sheet in Self.links(home, base: site, rel: "stylesheet").prefix(styles ? 2 : 0) {
+            css += (try? await fetch(sheet)) ?? ""
+        }
+        return (home, css)
     }
 
     /// The candidates that Google Fonts serves (free to embed); at most six are checked.
