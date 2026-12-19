@@ -58,20 +58,23 @@ final class BrandTests: XCTestCase {
         XCTAssertNil(WebsiteColours.colours("color: #333; background: #fff", home: ""))
     }
 
-    func testStoreKeepsCustomBrands() throws {
+    func testStoreKeepsBrands() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "/brands.json")
         var store = BrandStore(file: file)
-        XCTAssertEqual(store.all.map(\.id), ["slyy"])
+        XCTAssertEqual(store.all, [], "no built-in brand")
+        XCTAssertNil(store.usableBrand(id: ""), "no brand: a plain page")
         var brand = Brand(name: "ACME", primary: "#D1002A", secondary: "#0055AA")
+        let other = Brand(name: "Other", primary: "#000000", secondary: "#000000")
         try store.save(brand)
-        try store.save(Brand.slyy)
-        XCTAssertEqual(BrandStore(file: file).custom, [brand], "built-in brands are not stored")
+        try store.save(other)
+        XCTAssertEqual(BrandStore(file: file).all, [brand, other])
+        XCTAssertEqual(store.usableBrand(id: "gone")?.id, brand.id, "a deleted default falls back to the first")
         brand.inactive = true
         try store.save(brand)
-        XCTAssertEqual(BrandStore(file: file).usable.map(\.id), ["slyy"], "switched off: kept, not offered")
-        XCTAssertEqual(store.usableBrand(id: brand.id).id, "slyy", "a switched-off default falls back to Slyy")
+        XCTAssertEqual(BrandStore(file: file).usable.map(\.id), [other.id], "switched off: kept, not offered")
+        XCTAssertEqual(store.usableBrand(id: brand.id)?.id, other.id, "a switched-off default falls back")
         try store.remove(id: brand.id)
-        XCTAssertEqual(BrandStore(file: file).custom, [])
+        XCTAssertEqual(BrandStore(file: file).all, [other])
     }
 
     func testPageTemplate() throws {

@@ -1,9 +1,9 @@
 # Working notes for Claude
 
 ## Line cap
-- HARD cap: 1800 Swift lines, tests excluded (the owner's decision; was 1900, before that 2000 with tests). Count:
+- HARD cap: 1700 Swift lines, tests excluded (the owner's decision; was 1800, 1900, before that 2000 with tests). Count:
   `find . -name '*.swift' -not -path '*/.build/*' -not -path '*/Tests/*' -print0 | xargs -0 cat | wc -l`
-  CI step "Swift LoC cap (1800, tests excluded)" fails above it. The cap stays; new code is paid for with real refactors.
+  CI step "Swift LoC cap (1700, tests excluded)" fails above it. The cap stays; new code is paid for with real refactors.
 
 ## Reducing lines of code
 - Only real refactors: remove duplication, extract shared helpers, simplify logic.

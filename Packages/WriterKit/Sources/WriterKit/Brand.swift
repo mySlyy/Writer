@@ -51,51 +51,47 @@ public struct Brand: Codable, Identifiable, Hashable {
         }
     }
 
-    public var isBuiltIn: Bool { Self.builtIn.contains { $0.id == id } }
     /// Usable unless switched off.
     public var isUsable: Bool { inactive != true }
 }
 
 public extension Brand {
-    /// Slyy: Mailr's look (petrol signature colour, Slyy blue links, Hanken Grotesk + Martian Mono).
-    static let slyy = Brand(id: "slyy", name: "Slyy", website: "https://slyy.ai", primary: "#1F5F6B",
-                            secondary: "#2B3BFF", ink: "#0A0A0A", bodyFont: "Hanken Grotesk", monoFont: "Martian Mono")
-    static let builtIn = [slyy]
+    /// Where New Brand starts when no brand is selected: the fonts that ship with the app.
+    static let template = Brand(name: "New Brand", primary: "#1F5F6B", secondary: "#2B3BFF", ink: "#0A0A0A",
+                                bodyFont: "Hanken Grotesk", monoFont: "Martian Mono")
 }
 
-/// The user's brands in one JSON file; built-in brands are not stored, only the user's own.
+/// The user's brands in one JSON file (usable or not: Settings shows all).
 public struct BrandStore {
     public let file: URL
-    public private(set) var custom: [Brand]
+    public private(set) var all: [Brand]
 
     public init(file: URL) {
         self.file = file
         let data = try? Data(contentsOf: file)
-        custom = data.flatMap { try? Self.decoder.decode([Brand].self, from: $0) } ?? []
+        all = data.flatMap { try? Self.decoder.decode([Brand].self, from: $0) } ?? []
     }
 
-    /// Built-in brands first, then the user's own (usable or not: Settings shows all).
-    public var all: [Brand] { Brand.builtIn + custom }
     public var usable: [Brand] { all.filter(\.isUsable) }
 
     public func brand(id: String) -> Brand? { all.first { $0.id == id } }
 
-    /// The brand to use for an id: itself while usable, else Slyy (a deleted or switched-off default falls back).
-    public func usableBrand(id: String) -> Brand { usable.first { $0.id == id } ?? .slyy }
+    /// The brand to use for an id: itself while usable, else the first usable one (a deleted or switched-off
+    /// default falls back); nil when there is none.
+    public func usableBrand(id: String) -> Brand? { usable.first { $0.id == id } ?? usable.first }
 
     /// Adds or replaces a brand (by id) and writes the file.
     public mutating func save(_ brand: Brand) throws {
-        guard !brand.isBuiltIn else { return }
-        if let i = custom.firstIndex(where: { $0.id == brand.id }) {
-            custom[i] = brand
+        if let i = all.firstIndex(where: { $0.id == brand.id }) {
+            all[i] = brand
         } else {
-            custom.append(brand)
+            all.append(brand)
         }
         try write()
     }
 
     public mutating func remove(id: String) throws {
-        custom.removeAll { $0.id == id }
+        all.removeAll { $0.id == id }
         try write()
     }
 
@@ -104,7 +100,7 @@ public struct BrandStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(custom).write(to: file, options: .atomic)
+        try encoder.encode(all).write(to: file, options: .atomic)
     }
 
     private static let decoder: JSONDecoder = {

@@ -44,7 +44,7 @@ private struct GeneralSettings: View {
 
 // MARK: Brands
 
-/// All brands (built-in ones read only). "New Brand" copies the selected one to edit.
+/// All brands. "New Brand" copies the selected one to edit (or starts from the template when none is selected).
 private struct BrandSettings: View {
     @EnvironmentObject private var library: BrandLibrary
     @State private var selection: String?
@@ -81,9 +81,11 @@ private struct BrandSettings: View {
     }
 
     private func copySelected() {
-        var brand = draft ?? .slyy
+        var brand = draft ?? .template
         brand.id = UUID().uuidString
-        brand.name += " copy"
+        if draft != nil {
+            brand.name += " copy"
+        }
         library.save(brand)
         selection = brand.id
     }
@@ -103,7 +105,7 @@ private struct BrandForm: View {
 
     var body: some View {
         Form {
-            Section(brand.isBuiltIn ? "Built-in brand (read only)" : "Brand") {
+            Section("Brand") {
                 TextField("Name", text: $brand.name)
                 TextField("Website", text: $brand.website)
                 HStack {
@@ -128,20 +130,15 @@ private struct BrandForm: View {
                         .multilineTextAlignment(.leading)
                 }
             }
-            .disabled(brand.isBuiltIn)
-            if !brand.isBuiltIn {
-                Toggle("Active (offered in the brand menus)", isOn: Binding { brand.inactive != true } set: { on in
-                    brand.inactive = on ? nil : true
-                    library.save(brand)
-                })
-            }
-            if !brand.isBuiltIn {
-                HStack {
-                    Button("Delete Brand", role: .destructive) { library.remove(brand) }
-                    Spacer()
-                    Button("Save") { library.save(brand) }
-                        .keyboardShortcut(.defaultAction)
-                }
+            Toggle("Active (offered in the brand menus)", isOn: Binding { brand.inactive != true } set: { on in
+                brand.inactive = on ? nil : true
+                library.save(brand)
+            })
+            HStack {
+                Button("Delete Brand", role: .destructive) { library.remove(brand) }
+                Spacer()
+                Button("Save") { library.save(brand) }
+                    .keyboardShortcut(.defaultAction)
             }
             if let error = library.error {
                 Text(error)

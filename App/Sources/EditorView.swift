@@ -7,24 +7,25 @@ struct EditorView: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
     @EnvironmentObject private var library: BrandLibrary
-    @AppStorage(Prefs.defaultBrand) private var defaultBrand = Brand.slyy.id
+    @AppStorage(Prefs.defaultBrand) private var defaultBrand = ""
     /// This window's brand and branding switch ("" = the brand last picked in any window, which sticks).
     @SceneStorage("brand") private var windowBrand = ""
     @SceneStorage(Prefs.applyBranding) private var applyBranding = true
     @State private var preview = PreviewHandle()
     @State private var problem: String?
 
-    /// Picking a brand also makes it the default for new windows; a deleted or switched-off one falls back to Slyy.
+    /// This window's brand; a deleted or switched-off one falls back to the first usable brand; nil when none.
+    private var picked: Brand? { library.store.usableBrand(id: windowBrand.isEmpty ? defaultBrand : windowBrand) }
+
+    /// Picking a brand also makes it the default for new windows.
     private var brandID: Binding<String> {
-        Binding {
-            library.store.usableBrand(id: windowBrand.isEmpty ? defaultBrand : windowBrand).id
-        } set: {
+        Binding { picked?.id ?? "" } set: {
             windowBrand = $0
             defaultBrand = $0
         }
     }
 
-    private var brand: Brand? { applyBranding ? library.store.usableBrand(id: brandID.wrappedValue) : nil }
+    private var brand: Brand? { applyBranding ? picked : nil }
 
     private var title: String { fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled" }
 
@@ -36,10 +37,13 @@ struct EditorView: View {
                 .frame(minWidth: 320)
         }
         .toolbar {
-            Picker("Brand", selection: brandID) {
-                ForEach(library.store.usable) { Text($0.name).tag($0.id) }
+            // With no brand yet (Settings → Brands → New Brand), the page is plain.
+            if picked != nil {
+                Picker("Brand", selection: brandID) {
+                    ForEach(library.store.usable) { Text($0.name).tag($0.id) }
+                }
+                Toggle("Apply branding", isOn: $applyBranding)
             }
-            Toggle("Apply branding", isOn: $applyBranding)
             Button("Export PDF", systemImage: "doc.richtext") { run(exportPDF) }
                 .keyboardShortcut("p")
         }
