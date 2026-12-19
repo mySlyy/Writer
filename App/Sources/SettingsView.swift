@@ -92,7 +92,6 @@ private struct BrandSettings: View {
         var brand = draft ?? .slyy
         brand.id = UUID().uuidString
         brand.name += " copy"
-        brand.approval = nil
         library.save(brand)
         selection = brand.id
     }
@@ -137,9 +136,6 @@ private struct BrandForm: View {
                     library.save(brand)
                 })
             }
-            if let approval = brand.approval {
-                approvalSection(approval)
-            }
             if !brand.isBuiltIn {
                 HStack {
                     Button("Delete Brand", role: .destructive) { library.remove(brand) }
@@ -163,25 +159,7 @@ private struct BrandForm: View {
         }
     }
 
-    /// The record of the one-time approval: what was taken from which page, and when. Revocable, and re-approvable.
-    private func approvalSection(_ approval: Approval) -> some View {
-        Section("Approval") {
-            LabeledContent("Taken from", value: approval.url)
-            LabeledContent("Approved", value: approval.date.formatted(date: .abbreviated, time: .shortened))
-            ForEach(approval.taken, id: \.self) { line in
-                Text(line)
-                    .font(.caption)
-            }
-            if let revoked = approval.revoked {
-                LabeledContent("Revoked", value: revoked.formatted(date: .abbreviated, time: .shortened))
-                Button("Approve Again") { setApproval(revoked: nil) }
-            } else {
-                Button("Revoke Approval") { setApproval(revoked: .now) }
-            }
-        }
-    }
-
-    /// The website's colours as they are today, into the form (kept with Save); the approval record notes it.
+    /// The website's colours as they are today, into the form (kept with Save).
     private func refreshColours() {
         guard let site = websiteURL(brand.website) else { return }
         refreshing = true
@@ -190,9 +168,6 @@ private struct BrandForm: View {
             do {
                 if let c = try await BrandLibrary.importer.colours(of: site) {
                     (brand.primary, brand.secondary, brand.ink) = c
-                    let day = Date.now.formatted(date: .abbreviated, time: .omitted)
-                    brand.approval?.taken.removeAll { $0.hasPrefix("Colours:") }
-                    brand.approval?.taken.append("Colours: \(c.primary), \(c.secondary), \(c.ink) (refreshed \(day))")
                 } else {
                     library.error = String(localized: "No colours found on \(site.absoluteString).")
                 }
@@ -201,14 +176,6 @@ private struct BrandForm: View {
             }
             refreshing = false
         }
-    }
-
-    private func setApproval(revoked: Date?) {
-        brand.approval?.revoked = revoked
-        if revoked == nil {
-            brand.approval?.date = .now
-        }
-        library.save(brand)
     }
 }
 
@@ -220,17 +187,16 @@ private func websiteURL(_ text: String) -> URL? {
     return URL(string: text.contains("://") ? text : "https://" + text).flatMap { $0.host == nil ? nil : $0 }
 }
 
-/// A brand from a website link: the toggles say what to take; nothing is kept until the user approves it.
-/// On top of Settings → Brands, and from a window's toolbar (`onApproved` then picks the new brand there).
+/// A brand from a website link: the toggles say what to take; the brand is kept at once, to edit in Settings.
+/// On top of Settings → Brands, and from a window's toolbar (`onImported` then picks the new brand there).
 struct ImportSettings: View {
-    var onApproved: (Brand) -> Void = { _ in }
+    var onImported: (Brand) -> Void = { _ in }
     @EnvironmentObject private var library: BrandLibrary
     @AppStorage(Prefs.importLogo) private var logo = true
     @AppStorage(Prefs.importColours) private var colours = true
     @AppStorage(Prefs.importFonts) private var fonts = true
     @AppStorage(Prefs.importFooter) private var footer = true
     @State private var address = ""
-    @State private var pending: Brand?
     @State private var busy = false
     @State private var problem: String?
 
@@ -258,24 +224,11 @@ struct ImportSettings: View {
                     ProgressView()
                         .controlSize(.small)
                 }
-                Button("Read Website") { read() }
+                Button("Import") { read() }
                     .disabled(busy || address.trimmed.isEmpty)
             }
         }
         .formStyle(.grouped)
-        .sheet(item: $pending) { brand in
-            ApprovalSheet(brand: brand) { approved in
-                if approved {
-                    var brand = brand
-                    brand.approval?.date = .now
-                    Task {
-                        await library.approve(brand)
-                        onApproved(brand)
-                    }
-                }
-                pending = nil
-            }
-        }
     }
 
     private func read() {
@@ -286,48 +239,14 @@ struct ImportSettings: View {
         problem = nil
         Task {
             do {
-                pending = try await BrandLibrary.importer.importBrand(from: url, options: options)
+                let brand = try await BrandLibrary.importer.importBrand(from: url, options: options)
+                await library.add(brand)
+                onImported(brand)
             } catch {
                 problem = error.localizedDescription
             }
             busy = false
         }
-    }
-}
-
-/// The one-time approval: shows what was taken; Approve keeps the brand with this record.
-private struct ApprovalSheet: View {
-    let brand: Brand
-    let done: (Bool) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Use this brand from \(brand.website)?")
-                .font(.headline)
-            Text("Slyy Writer took the following from the website. Your approval is recorded with the brand; "
-                 + "review or revoke it any time in Settings → Brands.")
-                .foregroundStyle(.secondary)
-            HStack {
-                ForEach([brand.primary, brand.secondary, brand.ink], id: \.self) { Swatch(hex: $0) }
-            }
-            ForEach(brand.approval?.taken ?? [], id: \.self) { Text($0) }
-            if !brand.footerLines.isEmpty {
-                GroupBox("Footer") {
-                    Text(brand.footerLines.joined(separator: "\n"))
-                        .font(.caption)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            HStack {
-                Spacer()
-                Button("Discard") { done(false) }
-                    .keyboardShortcut(.cancelAction)
-                Button("Approve") { done(true) }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 500)
     }
 }
 

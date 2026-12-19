@@ -1,8 +1,7 @@
 import Foundation
 
 /// Builds a brand from a website: its home page (+ up to two of its stylesheets) and one imprint page.
-/// Fetching is injected, so tests run on fixtures. The result carries an `Approval` listing what was taken;
-/// the app shows it and stores the brand only when the user approves.
+/// Fetching is injected, so tests run on fixtures.
 public struct BrandImporter {
     /// What to take from the site (toggles in Settings).
     public struct Options: Codable, Equatable {
@@ -25,35 +24,26 @@ public struct BrandImporter {
         self.logoPixels = logoPixels
     }
 
-    public func importBrand(from site: URL, options: Options, now: Date = Date()) async throws -> Brand {
+    public func importBrand(from site: URL, options: Options) async throws -> Brand {
         let (home, css) = try await pageAndStyles(site, styles: options.colours || options.fonts)
         var brand = Brand(name: Self.siteName(home, site: site), website: site.absoluteString,
                           primary: "#333333", secondary: "#333333")
-        var taken = ["Name: \(brand.name)"]
         if options.logo, let logo = Self.logo(home, base: site) {
             brand.logoURL = logo.absoluteString
-            taken.append("Logo: \(brand.logoURL)")
         }
         if options.colours, let c = await brandColours(home: home, css: css, site: site) {
             (brand.primary, brand.secondary, brand.ink) = c
-            taken.append("Colours: \(c.0), \(c.1), \(c.2)")
         }
         if options.fonts {
             let fonts = await googleFonts(Self.fontCandidates(css))
             brand.bodyFont = fonts.first { !Self.isMono($0) } ?? ""
             brand.monoFont = fonts.first(where: Self.isMono) ?? ""
-            taken.append("Fonts (copied from Google Fonts once, at approval): "
-                         + (brand.bodyFont.isEmpty ? "–" : brand.bodyFont) + ", "
-                         + (brand.monoFont.isEmpty ? "–" : brand.monoFont))
         }
         if options.footer {
             let imprint = Self.imprintLink(home, base: site)
             let page = imprint == nil ? nil : try? await fetch(imprint!)
             brand.footerLines = Self.footerLines(page ?? Self.footerElement(home) ?? "")
-            let source = page == nil ? site.absoluteString : imprint!.absoluteString
-            taken.append("Footer: \(brand.footerLines.count) lines from \(source)")
         }
-        brand.approval = Approval(url: site.absoluteString, date: now, taken: taken)
         return brand
     }
 

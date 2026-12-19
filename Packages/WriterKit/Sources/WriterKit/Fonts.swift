@@ -1,6 +1,6 @@
 import Foundation
 
-/// The fonts the page may use: the ones that ship with the app and the ones copied once at a brand's approval.
+/// The fonts the page may use: the ones that ship with the app and the ones copied once at a brand's import.
 /// Files are named "<Family>_<weight>.<ext>": weight "400", or "200-900" for a variable font. The page embeds
 /// them, so the preview and the PDF never load fonts from Google.
 public struct FontLibrary {
@@ -31,7 +31,7 @@ public struct FontLibrary {
 }
 
 public extension BrandImporter {
-    /// At approval: the brand's fonts copied once from Google Fonts into `folder` (regular and bold), named for
+    /// At import: the brand's fonts copied once from Google Fonts into `folder` (regular and bold), named for
     /// `FontLibrary`. From then on the page embeds them from there.
     func copyFonts(of brand: Brand, into folder: URL, download: (URL) async throws -> Data) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

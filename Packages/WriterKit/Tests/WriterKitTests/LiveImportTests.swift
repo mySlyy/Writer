@@ -12,7 +12,7 @@ final class LiveImportTests: XCTestCase {
             String(decoding: try Data(contentsOf: url), as: UTF8.self)
         }
         let brand = try await importer.importBrand(from: URL(string: "https://simplify-erp.de/de")!, options: .init())
-        print(brand.approval?.taken ?? [], brand.footerLines)
+        print(brand)
         XCTAssertNotEqual(brand.primary, "#333333", "colours found")
         XCTAssertFalse(brand.bodyFont.isEmpty || brand.logoURL.isEmpty, "font and logo found")
         XCTAssertFalse(brand.footerLines.isEmpty, "imprint lines found")

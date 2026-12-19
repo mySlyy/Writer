@@ -37,8 +37,7 @@ final class BrandTests: XCTestCase {
     }
 
     func testImportTakesLogoColoursFontsAndImprint() async throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let brand = try await importer().importBrand(from: site, options: .init(), now: now)
+        let brand = try await importer().importBrand(from: site, options: .init())
         XCTAssertEqual(brand.name, "ACME Tools")
         XCTAssertEqual(brand.logoURL, "https://acme.example/img/acme.svg")
         XCTAssertEqual([brand.primary, brand.secondary, brand.ink], ["#D1002A", "#0055AA", "#222222"])
@@ -47,9 +46,7 @@ final class BrandTests: XCTestCase {
         XCTAssertEqual(brand.footerLines, ["ACME Tools GmbH", "Hauptstraße 1, 10115 Berlin", "Telefon: +49 30 123456",
                                            "E-Mail: info@acme.example", "Amtsgericht Berlin, HRB 12345",
                                            "USt-IdNr.: DE123456789"])
-        XCTAssertEqual(brand.approval?.url, "https://acme.example/")
-        XCTAssertEqual(brand.approval?.date, now)
-        XCTAssertEqual(brand.approval?.taken.last, "Footer: 6 lines from https://acme.example/de/impressum")
+        XCTAssertEqual(brand.website, "https://acme.example/")
         XCTAssertTrue(brand.isUsable)
     }
 
@@ -84,7 +81,8 @@ final class BrandTests: XCTestCase {
         (options.colours, options.fonts, options.footer) = (false, false, false)
         let brand = try await importer { fetched.append($0.absoluteString) }.importBrand(from: site, options: options)
         XCTAssertEqual(fetched, ["https://acme.example/"])
-        XCTAssertEqual(brand.approval?.taken, ["Name: ACME Tools", "Logo: https://acme.example/img/acme.svg"])
+        XCTAssertEqual(brand.logoURL, "https://acme.example/img/acme.svg")
+        XCTAssertEqual(brand.primary, "#333333", "colours not taken")
         XCTAssertEqual(brand.footerLines, [])
     }
 
@@ -97,25 +95,18 @@ final class BrandTests: XCTestCase {
                        ["Muster AG · 80331 München"])
     }
 
-    func testStoreKeepsCustomBrandsAndApprovals() throws {
+    func testStoreKeepsCustomBrands() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "/brands.json")
         var store = BrandStore(file: file)
         XCTAssertEqual(store.all.map(\.id), ["slyy"])
-        var brand = Brand(name: "ACME", primary: "#D1002A", secondary: "#0055AA",
-                          approval: Approval(url: "https://acme.example", date: Date(timeIntervalSince1970: 0),
-                                             taken: ["Name: ACME"]))
+        var brand = Brand(name: "ACME", primary: "#D1002A", secondary: "#0055AA")
         try store.save(brand)
         try store.save(Brand.slyy)
         XCTAssertEqual(BrandStore(file: file).custom, [brand], "built-in brands are not stored")
-        brand.approval?.revoked = Date()
-        try store.save(brand)
-        XCTAssertEqual(BrandStore(file: file).custom.first?.approval?.taken, ["Name: ACME"], "the record stays")
-        XCTAssertEqual(BrandStore(file: file).usable.map(\.id), ["slyy"], "revoked: not usable")
-        XCTAssertEqual(store.usableBrand(id: brand.id).id, "slyy", "a revoked default falls back to Slyy")
-        brand.approval?.revoked = nil
         brand.inactive = true
         try store.save(brand)
         XCTAssertEqual(BrandStore(file: file).usable.map(\.id), ["slyy"], "switched off: kept, not offered")
+        XCTAssertEqual(store.usableBrand(id: brand.id).id, "slyy", "a switched-off default falls back to Slyy")
         try store.remove(id: brand.id)
         XCTAssertEqual(BrandStore(file: file).custom, [])
     }
@@ -148,8 +139,8 @@ final class BrandTests: XCTestCase {
         XCTAssertTrue(PageTemplate.header(evil).contains("<span>&lt;b&gt;</span>"))
     }
 
-    /// Approval copies the brand's fonts once: one file per weight, the Latin subset of a split font.
-    func testFontsAreCopiedOnceAtApproval() async throws {
+    /// Import copies the brand's fonts once: one file per weight, the Latin subset of a split font.
+    func testFontsAreCopiedOnceAtImport() async throws {
         let css = """
         /* cyrillic */
         @font-face { font-weight: 400; src: url(https://fonts.gstatic.com/s/os/c.woff2) format('woff2'); }

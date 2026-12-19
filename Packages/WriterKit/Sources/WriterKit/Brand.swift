@@ -11,21 +11,19 @@ public struct Brand: Codable, Identifiable, Hashable {
     public var secondary: String
     /// Body text.
     public var ink: String
-    /// Font family names (shipped with the app, or copied from Google Fonts at approval); "" = system font.
+    /// Font family names (shipped with the app, or copied from Google Fonts at import); "" = system font.
     public var bodyFont: String
     public var monoFont: String
     /// https: or data: URL; "" = the brand name as a word mark.
     public var logoURL: String
     /// Address, contact and legal lines for the page footer.
     public var footerLines: [String]
-    /// What was taken from the website, when and from where; nil for built-in and hand-made brands.
-    public var approval: Approval?
     /// Switched off in Settings: kept, but not offered (nil = active, as for brands stored before the switch).
     public var inactive: Bool?
 
     public init(id: String = UUID().uuidString, name: String, website: String = "", primary: String,
                 secondary: String, ink: String = "#1A1A1A", bodyFont: String = "", monoFont: String = "",
-                logoURL: String = "", footerLines: [String] = [], approval: Approval? = nil) {
+                logoURL: String = "", footerLines: [String] = []) {
         self.id = id
         self.name = name
         self.website = website
@@ -36,29 +34,11 @@ public struct Brand: Codable, Identifiable, Hashable {
         self.monoFont = monoFont
         self.logoURL = logoURL
         self.footerLines = footerLines
-        self.approval = approval
     }
 
     public var isBuiltIn: Bool { Self.builtIn.contains { $0.id == id } }
-    /// Usable unless switched off or its approval was revoked (built-in and hand-made brands have none).
-    public var isUsable: Bool { approval?.revoked == nil && inactive != true }
-}
-
-/// The one-time approval of an imported brand: kept with the brand, shown in Settings, revocable.
-public struct Approval: Codable, Hashable {
-    public var url: String
-    public var date: Date
-    /// One line per item taken, e.g. "Colours: #0077B5, #005A8C, #0F172A".
-    public var taken: [String]
-    /// When the user withdrew the approval; the record stays, and approving again clears this.
-    public var revoked: Date?
-
-    public init(url: String, date: Date, taken: [String], revoked: Date? = nil) {
-        self.url = url
-        self.date = date
-        self.taken = taken
-        self.revoked = revoked
-    }
+    /// Usable unless switched off.
+    public var isUsable: Bool { inactive != true }
 }
 
 public extension Brand {
