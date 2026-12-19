@@ -3,7 +3,7 @@ import CoreGraphics
 import ImageIO
 import WriterKit
 
-/// The app's brands (built-in and the user's imports), stored in Application Support.
+/// The app's brands (built-in and the user's own), stored in Application Support.
 @MainActor
 final class BrandLibrary: ObservableObject {
     @Published private(set) var store: BrandStore
@@ -15,25 +15,13 @@ final class BrandLibrary: ObservableObject {
 
     static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Slyy Writer")
-    /// Imported brands' fonts, copied there once at import.
+    /// Fonts copied for brands imported from websites in earlier versions; still embedded.
     static let fontFolder = folder.appendingPathComponent("Fonts")
     /// The fonts the page embeds: the app's own (copied flat into Resources, or kept in a Fonts folder) and imported ones.
     static let fonts: FontLibrary = {
         let resources = Bundle.main.resourceURL
         return FontLibrary(folders: [resources, resources?.appendingPathComponent("Fonts"), fontFolder].compactMap { $0 })
     }()
-
-    /// Imported: the brand's fonts are copied once (Google Fonts is never asked again), then the brand is kept.
-    func add(_ brand: Brand) async {
-        do {
-            try await Self.importer.copyFonts(of: brand, into: Self.fontFolder) { url in
-                try await URLSession.shared.data(from: url).0
-            }
-        } catch {
-            self.error = error.localizedDescription
-        }
-        save(brand)
-    }
 
     func save(_ brand: Brand) {
         do {
@@ -51,9 +39,8 @@ final class BrandLibrary: ObservableObject {
         }
     }
 
-    /// Reads websites for the brand import (home page, stylesheets, imprint page, Google Fonts check), and the
-    /// logo's pixels for its colours.
-    static let importer = BrandImporter(fetch: { url in
+    /// Reads a brand's website (home page and stylesheets) and its logo's pixels for Refresh Colours.
+    static let websiteColours = WebsiteColours(fetch: { url in
         String(decoding: try await download(url), as: UTF8.self)
     }, logoPixels: logoPixels)
 

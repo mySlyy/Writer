@@ -39,8 +39,4 @@ struct SlyyWriterApp: App {
 enum Prefs {
     static let defaultBrand = "defaultBrand"
     static let applyBranding = "applyBranding"
-    static let importLogo = "import.logo"
-    static let importColours = "import.colours"
-    static let importFonts = "import.fonts"
-    static let importFooter = "import.footer"
 }

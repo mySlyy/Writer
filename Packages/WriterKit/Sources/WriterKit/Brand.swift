@@ -11,7 +11,7 @@ public struct Brand: Codable, Identifiable, Hashable {
     public var secondary: String
     /// Body text.
     public var ink: String
-    /// Font family names (shipped with the app, or copied from Google Fonts at import); "" = system font.
+    /// Font family names (shipped with the app, or copied for brands imported earlier); "" = system font.
     public var bodyFont: String
     public var monoFont: String
     /// https: or data: URL; "" = the brand name as a word mark.
@@ -39,7 +39,7 @@ public struct Brand: Codable, Identifiable, Hashable {
         self.footerLines = footerLines
     }
 
-    /// The footer's left (`footerLines`: address and legal lines from an import), middle and right lines.
+    /// The footer's left (`footerLines`: address and legal lines), middle and right lines.
     public var footerColumns: [[String]] {
         get { [footerLines, footerMiddle ?? [], footerRight ?? ["n/N"]] }
         set { (footerLines, footerMiddle, footerRight) = (newValue[0], newValue[1], newValue[2]) }
@@ -63,7 +63,7 @@ public extension Brand {
     static let builtIn = [slyy]
 }
 
-/// The user's brands in one JSON file; built-in brands are not stored, only imported and edited ones.
+/// The user's brands in one JSON file; built-in brands are not stored, only the user's own.
 public struct BrandStore {
     public let file: URL
     public private(set) var custom: [Brand]

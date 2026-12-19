@@ -7,47 +7,31 @@ final class BrandTests: XCTestCase {
     <html><head><title>ACME Tools | Home</title><meta name="theme-color" content="#d1002a">
     <link rel="stylesheet" href="/main.css"><link rel="apple-touch-icon" href="/touch.png">
     <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;700&display=swap" rel="stylesheet">
-    </head><body><img class="site-logo" src="img/acme.svg" alt="ACME">
-    <a href="/de/impressum">Impressum</a><footer><p>ACME GmbH</p></footer></body></html>
+    </head><body><img class="site-logo" src="img/acme.svg" alt="ACME"></body></html>
     """
     private let stylesheet = """
-    :root { --font-mono: 'JetBrains Mono', monospace; }
-    body { font-family: "Comic Neue", Arial, sans-serif; color: #222; }
+    body { font-family: Arial, sans-serif; color: #222; }
     a { color: #0055aa; } .btn { background: rgb(0, 85, 170); } h1 { color: #222; } .x { color: #fafafa; }
     """
-    private let imprint = """
-    <nav>Home</nav><h1>Impressum</h1><p>ACME Tools GmbH<br>Hauptstraße 1, 10115 Berlin</p>
-    <p>Telefon: +49 30 123456<br>E-Mail: info@acme.example</p><p>Amtsgericht Berlin, HRB 12345<br>
-    USt-IdNr.: DE123456789</p><p>Wir freuen uns auf Ihren Besuch &amp; Ihre Fragen.</p>
-    <script>var phone = "Tel 1";</script>
-    """
 
-    private func importer(fetched: @escaping (URL) -> Void = { _ in }) -> BrandImporter {
-        BrandImporter { url in
+    private func website(fetched: @escaping (URL) -> Void = { _ in },
+                         logoPixels: WebsiteColours.LogoPixels? = nil) -> WebsiteColours {
+        WebsiteColours(fetch: { url in
             fetched(url)
             switch url.absoluteString {
             case "https://acme.example/": return self.home
             case "https://acme.example/main.css": return self.stylesheet
-            case "https://acme.example/de/impressum": return self.imprint
-            case let s where s.contains("Comic+Neue"): return "src: url(https://fonts.gstatic.com/l/font?kit=x)"
-            case let s where s.contains("fonts.googleapis.com"): return "src: url(https://fonts.gstatic.com/s/x/1.ttf)"
             default: throw URLError(.badURL)
             }
-        }
+        }, logoPixels: logoPixels)
     }
 
-    func testImportTakesLogoColoursFontsAndImprint() async throws {
-        let brand = try await importer().importBrand(from: site, options: .init())
-        XCTAssertEqual(brand.name, "ACME Tools")
-        XCTAssertEqual(brand.logoURL, "https://acme.example/img/acme.svg")
-        XCTAssertEqual([brand.primary, brand.secondary, brand.ink], ["#D1002A", "#0055AA", "#222222"])
-        XCTAssertEqual(brand.bodyFont, "Open Sans", "Comic Neue is not a Google Font here")
-        XCTAssertEqual(brand.monoFont, "JetBrains Mono")
-        XCTAssertEqual(brand.footerLines, ["ACME Tools GmbH", "Hauptstraße 1, 10115 Berlin", "Telefon: +49 30 123456",
-                                           "E-Mail: info@acme.example", "Amtsgericht Berlin, HRB 12345",
-                                           "USt-IdNr.: DE123456789"])
-        XCTAssertEqual(brand.website, "https://acme.example/")
-        XCTAssertTrue(brand.isUsable)
+    /// From the CSS: theme-color, the next strong colour, the most used dark one; Google's stylesheet is not read.
+    func testWebsiteColours() async throws {
+        var fetched: [String] = []
+        let c = try await website { fetched.append($0.absoluteString) }.colours(of: site)
+        XCTAssertEqual([c?.primary, c?.secondary, c?.ink], ["#D1002A", "#0055AA", "#222222"])
+        XCTAssertEqual(fetched, ["https://acme.example/", "https://acme.example/main.css"])
     }
 
     /// The logo's colours win over the CSS's (simplify-erp.de: teal and coral logo, UI-blue stylesheet).
@@ -57,42 +41,21 @@ final class BrandTests: XCTestCase {
         logo += px(0xFFFFFF, 5) + px(0x2A505F, 3)
         logo += px(0x808080, 1) + px(0x00FF00, 1)
         logo.append(0xFF000000)
-        XCTAssertEqual(BrandImporter.logoColours(logo), ["#284E5F", "#EE5564"], "merged, white/grey/rare/clear out")
-        let base = importer()
-        let withLogo = BrandImporter(fetch: base.fetch) { url in
+        XCTAssertEqual(WebsiteColours.logoColours(logo), ["#284E5F", "#EE5564"], "merged, white/grey/rare/clear out")
+        let withLogo = website(logoPixels: { url in
             XCTAssertEqual(url.absoluteString, "https://acme.example/img/acme.svg")
             return logo
-        }
-        let brand = try await withLogo.importBrand(from: site, options: BrandImporter.Options())
-        XCTAssertEqual([brand.primary, brand.secondary, brand.ink], ["#284E5F", "#EE5564", "#222222"])
-        let unreadable = BrandImporter(fetch: base.fetch) { _ in nil }
-        let c = try await unreadable.colours(of: site)
-        XCTAssertEqual(c?.primary, "#D1002A", "an unreadable logo (SVG) falls back to the CSS")
-    }
-
-    func testRefreshReadsTheSiteColoursAgain() async throws {
-        let c = try await importer().colours(of: site)
-        XCTAssertEqual([c?.primary, c?.secondary, c?.ink], ["#D1002A", "#0055AA", "#222222"])
-    }
-
-    func testOptionsLimitWhatIsFetchedAndTaken() async throws {
-        var fetched: [String] = []
-        var options = BrandImporter.Options()
-        (options.colours, options.fonts, options.footer) = (false, false, false)
-        let brand = try await importer { fetched.append($0.absoluteString) }.importBrand(from: site, options: options)
-        XCTAssertEqual(fetched, ["https://acme.example/"])
-        XCTAssertEqual(brand.logoURL, "https://acme.example/img/acme.svg")
-        XCTAssertEqual(brand.primary, "#333333", "colours not taken")
-        XCTAssertEqual(brand.footerLines, [])
+        })
+        let c = try await withLogo.colours(of: site)
+        XCTAssertEqual([c?.primary, c?.secondary, c?.ink], ["#284E5F", "#EE5564", "#222222"])
+        let unreadable = try await website(logoPixels: { _ in nil }).colours(of: site)
+        XCTAssertEqual(unreadable?.primary, "#D1002A", "an unreadable logo (SVG) falls back to the CSS")
     }
 
     func testFallbacks() {
-        XCTAssertEqual(BrandImporter.logo("<link rel=\"apple-touch-icon\" href=\"/t.png\">", base: site)?.absoluteString,
+        XCTAssertEqual(WebsiteColours.logo("<link rel=\"apple-touch-icon\" href=\"/t.png\">", base: site)?.absoluteString,
                        "https://acme.example/t.png")
-        XCTAssertEqual(BrandImporter.siteName("<title> </title>", site: site), "acme.example")
-        XCTAssertNil(BrandImporter.colours("color: #333; background: #fff", home: ""))
-        XCTAssertEqual(BrandImporter.footerLines("<footer>Muster AG · 80331 München</footer>"),
-                       ["Muster AG · 80331 München"])
+        XCTAssertNil(WebsiteColours.colours("color: #333; background: #fff", home: ""))
     }
 
     func testStoreKeepsCustomBrands() throws {
@@ -143,34 +106,6 @@ final class BrandTests: XCTestCase {
         XCTAssertTrue(PageTemplate.css(evil).contains("--primary: #1A1A1A"))
         XCTAssertTrue(PageTemplate.css(evil).contains("font: 15px/1.55 'X', "))
         XCTAssertTrue(PageTemplate.header(evil).contains("<span>&lt;b&gt;</span>"))
-    }
-
-    /// Import copies the brand's fonts once: one file per weight, the Latin subset of a split font.
-    func testFontsAreCopiedOnceAtImport() async throws {
-        let css = """
-        /* cyrillic */
-        @font-face { font-weight: 400; src: url(https://fonts.gstatic.com/s/os/c.woff2) format('woff2'); }
-        /* latin */
-        @font-face { font-weight: 400; src: url(https://fonts.gstatic.com/s/os/l4.woff2) format('woff2'); }
-        /* latin */
-        @font-face { font-weight: 700; src: url(https://fonts.gstatic.com/s/os/l7.woff2) format('woff2'); }
-        """
-        let picked = BrandImporter.fontFiles(css).map { "\($0.weight) \($0.url.lastPathComponent)" }
-        XCTAssertEqual(picked, ["400 l4.woff2", "700 l7.woff2"])
-        let ttf = "@font-face { font-weight: 400; src: url(https://fonts.gstatic.com/s/x/r.ttf) format('truetype'); }"
-        XCTAssertEqual(BrandImporter.fontFiles(ttf).map(\.url.lastPathComponent), ["r.ttf"])
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        var downloaded: [String] = []
-        let importer = BrandImporter { _ in css }
-        let brand = Brand(name: "A", primary: "#000000", secondary: "#000000", bodyFont: "Open Sans")
-        try await importer.copyFonts(of: brand, into: folder) { url in
-            downloaded.append(url.lastPathComponent)
-            return Data(url.lastPathComponent.utf8)
-        }
-        XCTAssertEqual(downloaded, ["l4.woff2", "l7.woff2"])
-        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
-        XCTAssertEqual(files, ["Open Sans_400.woff2", "Open Sans_700.woff2"])
-        XCTAssertTrue(FontLibrary(folders: [folder]).faces(["Open Sans"]).contains("font-weight: 700"))
     }
 
     func testHavenIsAStub() async {

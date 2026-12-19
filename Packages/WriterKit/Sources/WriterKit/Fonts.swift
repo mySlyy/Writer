@@ -1,6 +1,6 @@
 import Foundation
 
-/// The fonts the page may use: the ones that ship with the app and the ones copied once at a brand's import.
+/// The fonts the page may use: the ones that ship with the app, and ones copied for brands imported earlier.
 /// Files are named "<Family>_<weight>.<ext>": weight "400", or "200-900" for a variable font. The page embeds
 /// them, so the preview and the PDF never load fonts from Google.
 public struct FontLibrary {
@@ -27,37 +27,5 @@ public struct FontLibrary {
         folders.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
             .filter { ["ttf", "otf", "woff", "woff2"].contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-    }
-}
-
-public extension BrandImporter {
-    /// At import: the brand's fonts copied once from Google Fonts into `folder` (regular and bold), named for
-    /// `FontLibrary`. From then on the page embeds them from there.
-    func copyFonts(of brand: Brand, into folder: URL, download: (URL) async throws -> Data) async throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for family in [brand.bodyFont, brand.monoFont].map(PageTemplate.safeFont) where !family.isEmpty {
-            let query = family.replacingOccurrences(of: " ", with: "+")
-            guard let css = URL(string: "https://fonts.googleapis.com/css2?family=\(query):wght@400;700") else { continue }
-            for face in Self.fontFiles(try await fetch(css)) {
-                let file = folder.appendingPathComponent("\(family)_\(face.weight).\(face.url.pathExtension)")
-                try await download(face.url).write(to: file, options: .atomic)
-            }
-        }
-    }
-
-    private static let fontFace = NSRegularExpression(
-        constant: "(?s)(?:/\\*\\s*([\\w-]+)\\s*\\*/\\s*)?@font-face\\s*\\{(.*?)\\}")
-    private static let faceWeight = NSRegularExpression(constant: "font-weight:\\s*(\\d+)")
-    private static let faceFile = NSRegularExpression(constant: "url\\((https://fonts\\.gstatic\\.com/[^)\\s]+)\\)")
-
-    /// Weight and file of each @font-face in Google's CSS: one file per weight, the Latin subset where it is split.
-    static func fontFiles(_ css: String) -> [(weight: String, url: URL)] {
-        var seen = Set<String>()
-        return fontFace.allGroups(css).compactMap { g in
-            guard ["", "latin"].contains(g[1]), let weight = faceWeight.groups(g[2])?[1],
-                  let url = faceFile.groups(g[2]).flatMap({ URL(string: $0[1]) }),
-                  seen.insert(weight).inserted else { return nil }
-            return (weight, url)
-        }
     }
 }

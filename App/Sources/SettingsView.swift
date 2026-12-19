@@ -44,23 +44,13 @@ private struct GeneralSettings: View {
 
 // MARK: Brands
 
-/// A brand from your website link on top; below, all brands (built-in ones read only). "New Brand" copies the
-/// selected one to edit.
+/// All brands (built-in ones read only). "New Brand" copies the selected one to edit.
 private struct BrandSettings: View {
     @EnvironmentObject private var library: BrandLibrary
     @State private var selection: String?
     @State private var draft: Brand?
 
     var body: some View {
-        VStack(spacing: 0) {
-            ImportSettings { selection = $0.id }
-                .fixedSize(horizontal: false, vertical: true)
-            Divider()
-            brands
-        }
-    }
-
-    private var brands: some View {
         HSplitView {
             VStack(alignment: .leading) {
                 List(library.store.all, selection: $selection) { brand in
@@ -173,7 +163,7 @@ private struct BrandForm: View {
         library.error = nil
         Task {
             do {
-                if let c = try await BrandLibrary.importer.colours(of: site) {
+                if let c = try await BrandLibrary.websiteColours.colours(of: site) {
                     (brand.primary, brand.secondary, brand.ink) = c
                 } else {
                     library.error = String(localized: "No colours found on \(site.absoluteString).")
@@ -186,75 +176,12 @@ private struct BrandForm: View {
     }
 }
 
-// MARK: Import
+// MARK: Website
 
 /// A typed website ("example.com" or a full link) as a URL with a host; nil if it has none.
 private func websiteURL(_ text: String) -> URL? {
     let text = text.trimmed
     return URL(string: text.contains("://") ? text : "https://" + text).flatMap { $0.host == nil ? nil : $0 }
-}
-
-/// A brand from a website link: the toggles say what to take; the brand is kept at once, to edit in Settings.
-/// On top of Settings → Brands (`onImported` then selects the new brand).
-private struct ImportSettings: View {
-    var onImported: (Brand) -> Void = { _ in }
-    @EnvironmentObject private var library: BrandLibrary
-    @AppStorage(Prefs.importLogo) private var logo = true
-    @AppStorage(Prefs.importColours) private var colours = true
-    @AppStorage(Prefs.importFonts) private var fonts = true
-    @AppStorage(Prefs.importFooter) private var footer = true
-    @State private var address = ""
-    @State private var busy = false
-    @State private var problem: String?
-
-    var body: some View {
-        Form {
-            Section("Your brand from your website") {
-                TextField("Website", text: $address, prompt: Text("https://example.com"))
-                Text("Only for brands you may use.")
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Toggle("Logo", isOn: $logo)
-                    Toggle("Colours", isOn: $colours)
-                    Toggle("Free fonts", isOn: $fonts)
-                    Toggle("Imprint lines", isOn: $footer)
-                }
-                .toggleStyle(.checkbox)
-            }
-            HStack {
-                if let problem {
-                    Text(problem)
-                        .foregroundStyle(.red)
-                }
-                Spacer()
-                if busy {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Button("Import") { read() }
-                    .disabled(busy || address.trimmed.isEmpty)
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func read() {
-        var options = BrandImporter.Options()
-        (options.logo, options.colours, options.fonts, options.footer) = (logo, colours, fonts, footer)
-        guard let url = websiteURL(address) else { return }
-        busy = true
-        problem = nil
-        Task {
-            do {
-                let brand = try await BrandLibrary.importer.importBrand(from: url, options: options)
-                await library.add(brand)
-                onImported(brand)
-            } catch {
-                problem = error.localizedDescription
-            }
-            busy = false
-        }
-    }
 }
 
 private struct Swatch: View {
