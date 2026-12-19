@@ -211,7 +211,7 @@ private struct ImportSettings: View {
                 if approved {
                     var brand = brand
                     brand.approval?.date = .now
-                    library.save(brand)
+                    Task { await library.approve(brand) }
                 }
                 pending = nil
             }

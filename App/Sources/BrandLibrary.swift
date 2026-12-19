@@ -8,8 +8,29 @@ final class BrandLibrary: ObservableObject {
     @Published var error: String?
 
     init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        store = BrandStore(file: support.appendingPathComponent("Slyy Writer/brands.json"))
+        store = BrandStore(file: Self.folder.appendingPathComponent("brands.json"))
+    }
+
+    static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Slyy Writer")
+    /// Imported brands' fonts, copied there once at approval.
+    static let fontFolder = folder.appendingPathComponent("Fonts")
+    /// The fonts the page embeds: the app's own (copied flat into Resources, or kept in a Fonts folder) and imported ones.
+    static let fonts: FontLibrary = {
+        let resources = Bundle.main.resourceURL
+        return FontLibrary(folders: [resources, resources?.appendingPathComponent("Fonts"), fontFolder].compactMap { $0 })
+    }()
+
+    /// Approved: the brand's fonts are copied once (Google Fonts is never asked again), then the brand is kept.
+    func approve(_ brand: Brand) async {
+        do {
+            try await Self.importer.copyFonts(of: brand, into: Self.fontFolder) { url in
+                try await URLSession.shared.data(from: url).0
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        save(brand)
     }
 
     func save(_ brand: Brand) {

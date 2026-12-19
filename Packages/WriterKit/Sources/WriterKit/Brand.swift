@@ -1,6 +1,6 @@
 import Foundation
 
-/// A corporate identity for the preview and the PDF: colours, Google Fonts, logo, footer lines.
+/// A corporate identity for the preview and the PDF: colours, fonts, logo, footer lines.
 public struct Brand: Codable, Identifiable, Hashable {
     public var id: String
     public var name: String
@@ -11,7 +11,7 @@ public struct Brand: Codable, Identifiable, Hashable {
     public var secondary: String
     /// Body text.
     public var ink: String
-    /// Google Fonts family names; "" = system font.
+    /// Font family names (shipped with the app, or copied from Google Fonts at approval); "" = system font.
     public var bodyFont: String
     public var monoFont: String
     /// https: or data: URL; "" = the brand name as a word mark.

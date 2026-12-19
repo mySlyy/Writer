@@ -44,7 +44,8 @@ public struct BrandImporter {
             let fonts = await googleFonts(Self.fontCandidates(css))
             brand.bodyFont = fonts.first { !Self.isMono($0) } ?? ""
             brand.monoFont = fonts.first(where: Self.isMono) ?? ""
-            taken.append("Fonts (Google Fonts): \(brand.bodyFont.isEmpty ? "–" : brand.bodyFont), "
+            taken.append("Fonts (copied from Google Fonts once, at approval): "
+                         + (brand.bodyFont.isEmpty ? "–" : brand.bodyFont) + ", "
                          + (brand.monoFont.isEmpty ? "–" : brand.monoFont))
         }
         if options.footer {

@@ -1,18 +1,16 @@
 import Foundation
 
 /// The page around the rendered Markdown, shared by the preview and the PDF. With branding applied: the brand's
-/// colours and Google Fonts, a header (logo top left) and a footer (address and legal lines). The PDF draws header
-/// and footer on every page itself, so print hides them here.
+/// colours and fonts (embedded from `fonts`: nothing loads from Google), a header (logo top left) and a footer
+/// (address and legal lines). The PDF draws header and footer on every page itself, so print hides them here.
 public enum PageTemplate {
-    public static func html(markdown: String, title: String, brand: Brand?) -> String {
-        let fonts = [brand?.bodyFont, brand?.monoFont].compactMap { $0.map(safeFont) }.filter { !$0.isEmpty }
-        let fontLink = fonts.isEmpty ? "" : "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?"
-            + fonts.map { "family=" + $0.replacingOccurrences(of: " ", with: "+") }.joined(separator: "&amp;")
-            + "&amp;display=swap\">"
+    public static func html(markdown: String, title: String, brand: Brand?,
+                            fonts: FontLibrary = FontLibrary(folders: [])) -> String {
+        let faces = fonts.faces([brand?.bodyFont, brand?.monoFont].compactMap { $0.map(safeFont) })
         return """
         <!DOCTYPE html>
-        <html><head><meta charset="utf-8"><title>\(title.htmlEscaped)</title>\(fontLink)
-        <style>\(css(brand))</style></head>
+        <html><head><meta charset="utf-8"><title>\(title.htmlEscaped)</title>
+        <style>\(faces)\n\(css(brand))</style></head>
         <body>\(brand.map(header) ?? "")
         <main>\(Markdown.html(markdown))</main>
         \(brand.map(footer) ?? "")</body></html>

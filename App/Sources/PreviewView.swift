@@ -27,7 +27,7 @@ struct PreviewView: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         let state = context.coordinator
         if state.page == nil || state.brand != brand || state.title != title {
-            view.loadHTMLString(PageTemplate.html(markdown: markdown, title: title, brand: brand),
+            view.loadHTMLString(PageTemplate.html(markdown: markdown, title: title, brand: brand, fonts: BrandLibrary.fonts),
                                 baseURL: baseURL?.deletingLastPathComponent())
             (state.page, state.brand, state.title) = (markdown, brand, title)
         } else if state.page != markdown, let json = try? JSONEncoder().encode(Markdown.html(markdown)) {

@@ -90,10 +90,20 @@ final class BrandTests: XCTestCase {
         XCTAssertEqual(BrandStore(file: file).custom, [])
     }
 
-    func testPageTemplate() {
-        let html = PageTemplate.html(markdown: "# Hi", title: "A<B", brand: .simplifyERP)
+    func testPageTemplate() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["Source Sans Pro_200-900.ttf", "Fira Code_400.woff2", "Comic Neue_400.ttf", "notes.txt"] {
+            try Data([1, 2, 3]).write(to: folder.appendingPathComponent(name))
+        }
+        let html = PageTemplate.html(markdown: "# Hi", title: "A<B", brand: .simplifyERP,
+                                     fonts: FontLibrary(folders: [folder]))
         XCTAssertTrue(html.contains("<title>A&lt;B</title>"))
-        XCTAssertTrue(html.contains("family=Source+Sans+Pro&amp;family=Fira+Code&amp;display=swap"))
+        XCTAssertTrue(html.contains("@font-face { font-family: 'Source Sans Pro'; font-weight: 200 900; "
+                                    + "src: url(data:font/ttf;base64,AQID); }"))
+        XCTAssertTrue(html.contains("font-family: 'Fira Code'; font-weight: 400; src: url(data:font/woff2;base64,AQID)"))
+        XCTAssertFalse(html.contains("Comic Neue") || html.contains("googleapis"),
+                       "only the brand's fonts, nothing from Google")
         XCTAssertTrue(html.contains("--primary: #0077B5"))
         XCTAssertTrue(html.contains("<img src=\"https://simplify-erp.de/images/brand/simplify-erp-logo.webp\""))
         XCTAssertTrue(html.contains("<div>Telefon: +49-711-7947-2394 · E-Mail: kontakt@simplify-erp.de</div>"))
@@ -104,6 +114,34 @@ final class BrandTests: XCTestCase {
         XCTAssertTrue(PageTemplate.css(evil).contains("--primary: #1A1A1A"))
         XCTAssertTrue(PageTemplate.css(evil).contains("font: 15px/1.55 'X', "))
         XCTAssertTrue(PageTemplate.header(evil).contains("<span>&lt;b&gt;</span>"))
+    }
+
+    /// Approval copies the brand's fonts once: one file per weight, the Latin subset of a split font.
+    func testFontsAreCopiedOnceAtApproval() async throws {
+        let css = """
+        /* cyrillic */
+        @font-face { font-weight: 400; src: url(https://fonts.gstatic.com/s/os/c.woff2) format('woff2'); }
+        /* latin */
+        @font-face { font-weight: 400; src: url(https://fonts.gstatic.com/s/os/l4.woff2) format('woff2'); }
+        /* latin */
+        @font-face { font-weight: 700; src: url(https://fonts.gstatic.com/s/os/l7.woff2) format('woff2'); }
+        """
+        let picked = BrandImporter.fontFiles(css).map { "\($0.weight) \($0.url.lastPathComponent)" }
+        XCTAssertEqual(picked, ["400 l4.woff2", "700 l7.woff2"])
+        let ttf = "@font-face { font-weight: 400; src: url(https://fonts.gstatic.com/s/x/r.ttf) format('truetype'); }"
+        XCTAssertEqual(BrandImporter.fontFiles(ttf).map(\.url.lastPathComponent), ["r.ttf"])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var downloaded: [String] = []
+        let importer = BrandImporter { _ in css }
+        let brand = Brand(name: "A", primary: "#000000", secondary: "#000000", bodyFont: "Open Sans")
+        try await importer.copyFonts(of: brand, into: folder) { url in
+            downloaded.append(url.lastPathComponent)
+            return Data(url.lastPathComponent.utf8)
+        }
+        XCTAssertEqual(downloaded, ["l4.woff2", "l7.woff2"])
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        XCTAssertEqual(files, ["Open Sans_400.woff2", "Open Sans_700.woff2"])
+        XCTAssertTrue(FontLibrary(folders: [folder]).faces(["Open Sans"]).contains("font-weight: 700"))
     }
 
     func testHavenIsAStub() async {
