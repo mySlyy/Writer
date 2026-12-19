@@ -1,9 +1,6 @@
-Slyy Writer 0.1.2
+Slyy Writer 0.1.3
 
-- The editor colours the Markdown in the brand's colours (headings, quotes, code, links, lists, emphasis),
-  readable in dark and light mode.
-- Footer in three parts: left, middle and right. "n/N" prints the page number; the right part shows "1/3" by
-  default, or write e.g. "Page n/N".
-- ⌘P exports the PDF and opens it in Preview. ⌥⌘U checks for updates.
-- Brands from your website are kept at once (no approval step); import them at the top of Settings → Brands.
-- Esc closes Settings.
+- Fixed: deleting a brand in Settings → Brands crashed the app.
+- No built-in brand: New Brand starts from a template (or copies the selected brand). Without a brand, the page is
+  plain.
+- The website import is gone; Refresh Colours from Website still reads a brand's colours from its site.
