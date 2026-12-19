@@ -8,6 +8,8 @@ fonts, logo, header and footer.
   part. Middle and right parts are yours; "n/N" prints the page number ("1/3", the right part's default; write
   e.g. "Page n/N"). The brand is kept at once (Settings → Brands: edit, refresh colours, switch off or delete).
   The brand you last picked sticks for new windows; Slyy if it is switched off or deleted.
+- **The editor colours the Markdown** in the brand's colours: headings, quotes and code in the headings colour; links,
+  list marks and emphasis in the link colour (lighter in dark mode).
 - **Fonts ship with the app**; an imported brand's fonts are copied once at import. Nothing loads from Google.
 - **Apply branding** in the toolbar switches the brand's look, header and footer on or off.
 - **Export PDF** (⌘P; A4, header and footer on every page) writes the PDF to Downloads and opens it in Preview;

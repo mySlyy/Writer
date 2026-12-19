@@ -30,8 +30,7 @@ struct EditorView: View {
 
     var body: some View {
         HSplitView {
-            TextEditor(text: $document.text)
-                .font(.system(size: 14, design: .monospaced))
+            MarkdownEditor(text: $document.text, brand: brand)
                 .frame(minWidth: 280)
             PreviewView(markdown: document.text, title: title, brand: brand, baseURL: fileURL, handle: preview)
                 .frame(minWidth: 320)

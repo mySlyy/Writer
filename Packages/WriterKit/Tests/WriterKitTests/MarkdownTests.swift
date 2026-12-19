@@ -73,4 +73,15 @@ final class MarkdownTests: XCTestCase {
 
         """)
     }
+
+    /// The editor's colours: each piece of syntax, by kind, over the right text.
+    func testEditorMarks() {
+        let text = "# Title\n> quote\n- **bold** and *it* with `code`\n1. [a](https://a.example)\n```\nx = 1\n```\n"
+        let marks = Markdown.marks(text).map { ((text as NSString).substring(with: $0.range), $0.mark) }
+        XCTAssertEqual(marks.map(\.0), ["# Title", "> quote", "-", "1.", "**bold**", "*it*", "[a](https://a.example)",
+                                       "`code`", "```\nx = 1\n```"])
+        XCTAssertEqual(marks.map(\.1), [.heading, .quote, .listMarker, .listMarker, .emphasis, .emphasis, .link,
+                                       .code, .code])
+        XCTAssertTrue(Markdown.marks("2 * 3 * 4, snake_case_name").isEmpty, "no emphasis without a closing mark")
+    }
 }

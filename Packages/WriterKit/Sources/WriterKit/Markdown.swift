@@ -204,3 +204,25 @@ public enum Markdown {
         return u.hasPrefix("javascript:") || u.hasPrefix("vbscript:") ? "#" : url
     }
 }
+
+// MARK: Editor colours
+
+public extension Markdown {
+    /// The Markdown syntax the editor colours in the brand's colours.
+    enum Mark { case heading, quote, listMarker, emphasis, link, code }
+
+    /// Where the editor colours `text` (UTF-16 ranges); later marks are drawn over earlier ones.
+    static func marks(_ text: String) -> [(range: NSRange, mark: Mark)] {
+        let all = NSRange(location: 0, length: (text as NSString).length)
+        return markPatterns.flatMap { mark, pattern in pattern.matches(in: text, range: all).map { ($0.range, mark) } }
+    }
+
+    private static let markPatterns: [(Mark, NSRegularExpression)] = [
+        (.heading, NSRegularExpression(constant: "(?m)^#{1,6} .*$")),
+        (.quote, NSRegularExpression(constant: "(?m)^>.*$")),
+        (.listMarker, NSRegularExpression(constant: "(?m)^[ \\t]*([-*+]|\\d+\\.)(?= )")),
+        (.emphasis, NSRegularExpression(constant: "(\\*\\*|__|~~)\\S.*?\\1|(?<![*\\w])[*_][^*_\\s][^*_\\n]*[*_]")),
+        (.link, NSRegularExpression(constant: "!?\\[[^\\]\\n]*\\]\\([^)\\n]*\\)")),
+        (.code, NSRegularExpression(constant: "(?ms)^```.*?^```[^\\n]*$|`[^`\\n]+`")),
+    ]
+}
