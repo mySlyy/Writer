@@ -21,8 +21,6 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
-    private let haven: HavenAssistant = HavenUnavailable()
-
     var body: some View {
         Form {
             LabeledContent("Markdown files") {
@@ -33,7 +31,7 @@ private struct GeneralSettings: View {
                     }
                 }
             }
-            LabeledContent("Slyy Haven", value: haven.isAvailable ? "Connected" : "Not connected yet")
+            LabeledContent("Slyy Haven", value: HavenUnavailable().isAvailable ? "Connected" : "Not connected yet")
         }
         .formStyle(.grouped)
     }

@@ -7,10 +7,10 @@ struct EditorView: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
     @EnvironmentObject private var library: BrandLibrary
-    @AppStorage(Prefs.defaultBrand) private var defaultBrand = ""
+    @AppStorage("defaultBrand") private var defaultBrand = ""
     /// This window's brand and branding switch ("" = the brand last picked in any window, which sticks).
     @SceneStorage("brand") private var windowBrand = ""
-    @SceneStorage(Prefs.applyBranding) private var applyBranding = true
+    @SceneStorage("applyBranding") private var applyBranding = true
     @State private var preview = PreviewHandle()
     @State private var problem: String?
 

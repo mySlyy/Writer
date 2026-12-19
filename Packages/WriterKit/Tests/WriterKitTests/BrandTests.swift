@@ -7,7 +7,7 @@ final class BrandTests: XCTestCase {
     <html><head><title>ACME Tools | Home</title><meta name="theme-color" content="#d1002a">
     <link rel="stylesheet" href="/main.css"><link rel="apple-touch-icon" href="/touch.png">
     <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;700&display=swap" rel="stylesheet">
-    </head><body><img class="site-logo" src="img/acme.svg" alt="ACME"></body></html>
+    </head><body><img class="site-logo" src="img/acme.png" alt="ACME"></body></html>
     """
     private let stylesheet = """
     body { font-family: Arial, sans-serif; color: #222; }
@@ -43,13 +43,33 @@ final class BrandTests: XCTestCase {
         logo.append(0xFF000000)
         XCTAssertEqual(WebsiteColours.logoColours(logo), ["#284E5F", "#EE5564"], "merged, white/grey/rare/clear out")
         let withLogo = website(logoPixels: { url in
-            XCTAssertEqual(url.absoluteString, "https://acme.example/img/acme.svg")
+            XCTAssertEqual(url.absoluteString, "https://acme.example/img/acme.png")
             return logo
         })
         let c = try await withLogo.colours(of: site)
         XCTAssertEqual([c?.primary, c?.secondary, c?.ink], ["#284E5F", "#EE5564", "#222222"])
         let unreadable = try await website(logoPixels: { _ in nil }).colours(of: site)
-        XCTAssertEqual(unreadable?.primary, "#D1002A", "an unreadable logo (SVG) falls back to the CSS")
+        XCTAssertEqual(unreadable?.primary, "#D1002A", "an unreadable logo falls back to the CSS")
+    }
+
+    /// An SVG logo's colours come from its text; social icons' colours (LinkedIn's blue) and a white theme-color are
+    /// not the brand's.
+    func testSVGLogoAndSocialColours() async throws {
+        let page = "<meta name=\"theme-color\" content=\"#ffffff\"><img id=\"logo\" src=\"/logo.svg\">"
+        let css = ".in { color: #0A66C2 } .in2 { color: #0a66c2 } .cta { color: #7c3aed } p { color: #0f172a }"
+        let svg = "<svg><path fill=\"#2b3bff\"/><path fill=\"#2B3BFF\"/><circle fill=\"#fff\"/>"
+            + "<path fill=\"#EE5564\"/></svg>"
+        let colours = WebsiteColours(fetch: { url in
+            switch url.path {
+            case "/": return page + "<style>\(css)</style>"
+            case "/logo.svg": return svg
+            default: throw URLError(.badURL)
+            }
+        })
+        let c = try await colours.colours(of: site)
+        XCTAssertEqual([c?.primary, c?.secondary, c?.ink], ["#2B3BFF", "#EE5564", "#0F172A"])
+        let fromCSS = WebsiteColours.colours(css, home: page)
+        XCTAssertEqual([fromCSS?.0, fromCSS?.1], ["#7C3AED", "#7C3AED"], "no white primary, no LinkedIn blue")
     }
 
     func testFallbacks() {

@@ -34,9 +34,3 @@ struct SlyyWriterApp: App {
         !(Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? "").trimmed.isEmpty
     }
 }
-
-/// UserDefaults keys of the settings.
-enum Prefs {
-    static let defaultBrand = "defaultBrand"
-    static let applyBranding = "applyBranding"
-}

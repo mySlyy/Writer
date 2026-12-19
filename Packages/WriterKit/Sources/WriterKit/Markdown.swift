@@ -126,13 +126,9 @@ public enum Markdown {
 
     /// A header row, a |---|:--:| rule (column alignment), then rows while lines have a "|".
     private static func table(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
-        let align = cells(lines[start + 1]).map { c -> String in
-            switch (c.hasPrefix(":"), c.hasSuffix(":")) {
-            case (true, true): return " style=\"text-align:center\""
-            case (false, true): return " style=\"text-align:right\""
-            case (true, false): return " style=\"text-align:left\""
-            default: return ""
-            }
+        let align = cells(lines[start + 1]).map { c in
+            let side = ["", "left", "right", "center"][(c.hasPrefix(":") ? 1 : 0) + (c.hasSuffix(":") ? 2 : 0)]
+            return side.isEmpty ? "" : " style=\"text-align:\(side)\""
         }
         func row(_ line: String, _ tag: String) -> String {
             let cs = cells(line)

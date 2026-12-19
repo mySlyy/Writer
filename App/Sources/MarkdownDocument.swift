@@ -11,11 +11,9 @@ struct MarkdownDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.markdownText, .plainText] }
     static var writableContentTypes: [UTType] { [.markdownText] }
 
-    var text: String
+    var text = ""
 
-    init(text: String = "") {
-        self.text = text
-    }
+    init() {}
 
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }

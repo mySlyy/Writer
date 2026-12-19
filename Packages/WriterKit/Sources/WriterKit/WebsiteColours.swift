@@ -14,25 +14,27 @@ public struct WebsiteColours {
         self.logoPixels = logoPixels
     }
 
-    /// The site's current colours: headings, links, text.
+    /// The site's current colours: headings, links, text. The logo's own colours where it can be read: a site's CSS
+    /// is often a generic UI palette (simplify-erp.de: a UI blue, while its logo is teal and coral). Else, and for
+    /// the text colour, the CSS.
     public func colours(of site: URL) async throws -> (primary: String, secondary: String, ink: String)? {
         let home = try await fetch(site)
         var css = home
         for sheet in Self.links(home, base: site, rel: "stylesheet").prefix(2) {
             css += (try? await fetch(sheet)) ?? ""
         }
-        return await brandColours(home: home, css: css, site: site)
+        let fromCSS = Self.colours(css, home: home)
+        guard let logo = Self.logo(home, base: site), let found = await logoColours(logo), let primary = found.first
+        else { return fromCSS }
+        return (primary, found.dropFirst().first ?? fromCSS?.1 ?? primary, fromCSS?.2 ?? "#1A1A1A")
     }
 
-    /// The logo's own colours when it can be read: a site's CSS is often a generic UI palette (simplify-erp.de:
-    /// a UI blue, while its logo is teal and coral). Else, and for the text colour, the CSS.
-    private func brandColours(home: String, css: String, site: URL) async -> (primary: String, secondary: String,
-                                                                               ink: String)? {
-        let fromCSS = Self.colours(css, home: home)
-        guard let logo = Self.logo(home, base: site), let read = logoPixels,
-              let pixels = try? await read(logo), let primary = Self.logoColours(pixels).first else { return fromCSS }
-        let secondary = Self.logoColours(pixels).dropFirst().first ?? fromCSS?.1 ?? primary
-        return (primary, secondary, fromCSS?.2 ?? "#1A1A1A")
+    /// An SVG logo's colours from its text (macOS can't decode SVG to pixels), else from its pixels.
+    private func logoColours(_ url: URL) async -> [String]? {
+        if url.pathExtension.lowercased() == "svg" {
+            return (try? await fetch(url)).map { Self.strong(Self.ranked($0)) }
+        }
+        return try? await logoPixels?(url).map(Self.logoColours)
     }
 
     /// A logo's colours, most used first: opaque pixels that are not white, grey or black, with near shades
@@ -92,26 +94,38 @@ public struct WebsiteColours {
     private static let hexColour = NSRegularExpression(constant: "(?<![&\\w])#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b")
     private static let rgbColour = NSRegularExpression(constant: "rgba?\\(\\s*(\\d+)[\\s,]+(\\d+)[\\s,]+(\\d+)\\s*\\)")
 
-    /// Primary: the page's theme-color, else its most used strong colour; secondary: the next strong colour;
-    /// ink: the most used dark colour.
+    /// Primary: the page's theme-color if strong, else its most used strong colour; secondary: the next strong
+    /// colour; ink: the most used dark colour.
     static func colours(_ css: String, home: String) -> (String, String, String)? {
-        var counts: [String: Int] = [:]
-        for g in hexColour.allGroups(css) {
-            let h = g[1].count == 3 ? g[1].map { "\($0)\($0)" }.joined() : g[1]
-            counts["#" + h.uppercased(), default: 0] += 1
-        }
-        for g in rgbColour.allGroups(css) {
-            let rgb = g[1...3].compactMap { Int($0) }.map { min($0, 255) }
-            counts[String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2]), default: 0] += 1
-        }
-        let ranked = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
-        let strong = ranked.filter { components($0).max()! - components($0).min()! >= 60 }
+        let ranked = ranked(css), strong = strong(ranked)
         let theme = tags(home).first { $0["name"] == "theme-color" }?["content"]?.uppercased()
-        guard let primary = theme.flatMap({ $0.count == 7 && hexColour.groups($0) != nil ? $0 : nil }) ?? strong.first
+        guard let primary = theme.flatMap({ $0.count == 7 ? Self.strong([$0]).first : nil }) ?? strong.first
         else { return nil }
         let secondary = strong.first { $0 != primary } ?? primary
         let ink = ranked.first { components($0).max()! < 80 } ?? "#1A1A1A"
         return (primary, secondary, ink)
+    }
+
+    /// Every #hex and rgb() colour in `text` as #RRGGBB, most used first.
+    static func ranked(_ text: String) -> [String] {
+        var counts: [String: Int] = [:]
+        for g in hexColour.allGroups(text) {
+            let h = g[1].count == 3 ? g[1].map { "\($0)\($0)" }.joined() : g[1]
+            counts["#" + h.uppercased(), default: 0] += 1
+        }
+        for g in rgbColour.allGroups(text) {
+            let rgb = g[1...3].compactMap { Int($0) }.map { min($0, 255) }
+            counts[String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2]), default: 0] += 1
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+    }
+
+    /// Social networks' colours (share and follow icons: LinkedIn, Facebook, X/Twitter, WhatsApp, Instagram, Xing).
+    private static let social: Set = ["#0A66C2", "#0077B5", "#1877F2", "#3B5998", "#1DA1F2", "#25D366", "#E4405F", "#026466"]
+
+    /// Strong colours (not white, grey or black), social networks' left out.
+    static func strong(_ colours: [String]) -> [String] {
+        colours.filter { components($0).max()! - components($0).min()! >= 60 && !social.contains($0) }
     }
 
     private static func components(_ hex: String) -> [Int] {
