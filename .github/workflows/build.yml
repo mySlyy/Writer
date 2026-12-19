@@ -1,0 +1,174 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # Optional secrets; steps that need them are skipped when empty.
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+      APP: build/Build/Products/Release/Slyy Writer.app
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Swift LoC cap (2000)
+        run: |
+          n=$(find . -name '*.swift' -not -path '*/.build/*' -print0 | xargs -0 cat | wc -l)
+          echo "Swift lines: $n / 2000"; test "$n" -le 2000
+
+      - name: Select newest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Register error matcher
+        run: echo "::add-matcher::.github/swift-matcher.json"
+
+      - name: WriterKit tests
+        env:
+          WRITER_NET: "1"
+        run: swift test --package-path Packages/WriterKit
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+
+      - name: Update signing key (Sparkle EdDSA)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "::warning::SPARKLE_PRIVATE_KEY not set: automatic updates are off in this build and it will not be released."
+            exit 0
+          fi
+          echo "SPARKLE_PUBLIC_KEY=$("$RUNNER_TEMP/venv/bin/python" Tools/release/sparkle_sign.py public)" >> "$GITHUB_ENV"
+
+      - name: Build macOS app (Apple Silicon)
+        run: |
+          set -o pipefail
+          xcodebuild -project SlyyWriter.xcodeproj -scheme SlyyWriter-macOS -configuration Release \
+            -derivedDataPath build -destination 'generic/platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" SPARKLE_PUBLIC_KEY="$SPARKLE_PUBLIC_KEY" \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build-macos.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build-macos.log
+          # Sparkle's Downloader XPC service is only for sandboxed apps without network.client.
+          rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+
+      - name: Sign app with Developer ID (when MACOS_CERT_P12 is set)
+        if: ${{ env.MACOS_CERT_P12 != '' }}
+        env:
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KCPW=$(uuidgen)
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -v -p codesigning "$KC" | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')
+          test -n "$IDENTITY" || { echo "::error::No Developer ID Application identity in MACOS_CERT_P12"; exit 1; }
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "SIGN_KEYCHAIN=$KC" >> "$GITHUB_ENV"
+          # Inside-out: Sparkle's helpers keep their own (unsandboxed) setup, then the framework, then the app.
+          V="$APP/Contents/Frameworks/Sparkle.framework/Versions/Current"
+          for part in "$V/XPCServices/Installer.xpc" "$V/Autoupdate" "$V/Updater.app" "$APP/Contents/Frameworks/Sparkle.framework"; do
+            [ -e "$part" ] && codesign --force --options runtime --timestamp -s "$IDENTITY" "$part"
+          done
+          codesign --force --options runtime --timestamp --entitlements App/Generated/SlyyWriter-macOS.entitlements \
+            -s "$IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Note when the build is not notarized
+        if: ${{ env.MACOS_CERT_P12 == '' || env.ASC_KEY_P8 == '' }}
+        run: echo "::warning::Signing secrets missing; this DMG is not notarized and will not be released."
+
+      - name: Package DMG
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "DMG=dist/slyy-writer-$VERSION-mac-apple-silicon.dmg" >> "$GITHUB_ENV"
+          mkdir -p dmg dist
+          cp -R "$APP" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Slyy Writer $VERSION" -srcfolder dmg -ov -format ULMO "dist/slyy-writer-$VERSION-mac-apple-silicon.dmg"
+          ls -la dist
+
+      - name: Notarize and staple DMG (when ASC_KEY_P8 is set)
+        if: ${{ env.MACOS_CERT_P12 != '' && env.ASC_KEY_P8 != '' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          codesign --force --timestamp -s "$SIGN_IDENTITY" "$DMG"
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          # Accept the .p8 either as its PEM text or base64 of it.
+          if echo "$ASC_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then printf '%s\n' "$ASC_KEY_P8" > "$KEY"; else echo "$ASC_KEY_P8" | base64 --decode > "$KEY"; fi
+          # Team API keys need the issuer id; Individual API keys must not pass one.
+          AUTH=(--key "$KEY" --key-id "$ASC_KEY_ID")
+          if [ -n "$ASC_ISSUER_ID" ]; then AUTH+=(--issuer "$ASC_ISSUER_ID"); fi
+          xcrun notarytool submit "$DMG" "${AUTH[@]}" --wait --timeout 30m | tee notary.log
+          grep -q "status: Accepted" notary.log || { ID=$(awk '/ id:/{print $2; exit}' notary.log); [ -n "$ID" ] && xcrun notarytool log "$ID" "${AUTH[@]}" || true; exit 1; }
+          rm "$KEY"
+          xcrun stapler staple "$DMG"
+          spctl --assess --type open --context context:primary-signature -v "$DMG"
+
+      - name: Sign update and write appcast (Sparkle)
+        if: ${{ env.MACOS_CERT_P12 != '' && env.ASC_KEY_P8 != '' && env.SPARKLE_PRIVATE_KEY != '' }}
+        run: |
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Contents/Info.plist")
+          "$RUNNER_TEMP/venv/bin/python" Tools/release/sparkle_sign.py appcast \
+            --dmg "$DMG" --version "$VERSION" --build "$BUILD" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$(basename "$DMG")" \
+            --notes-file RELEASE_NOTES.md --min-os 14.0 > dist/appcast.xml
+          "$RUNNER_TEMP/venv/bin/python" Tools/release/sparkle_sign.py verify dist/appcast.xml "$DMG"
+          (cd dist && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+          echo "APPCAST_READY=1" >> "$GITHUB_ENV"
+
+      - name: Clean up signing keychain
+        if: ${{ always() && env.SIGN_KEYCHAIN != '' }}
+        run: security delete-keychain "$SIGN_KEYCHAIN" || true
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: slyy-writer-macos
+          path: dist/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: build-logs
+          path: "*.log"
+
+      - name: Release new version (main, once per version, notarized and update-signed builds only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.APPCAST_READY == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v$VERSION already released; bump MARKETING_VERSION in project.yml to release again."
+          else
+            gh release create "v$VERSION" dist/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Slyy Writer $VERSION" --notes-file RELEASE_NOTES.md
+          fi

@@ -1,0 +1,91 @@
+name: SlyyWriter
+options:
+  bundleIdPrefix: ai.slyy
+  deploymentTarget:
+    macOS: "14.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+packages:
+  WriterKit:
+    path: Packages/WriterKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.6.4"
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    # CI sets this to the run number so every release has a higher CFBundleVersion (Sparkle compares it).
+    CURRENT_PROJECT_VERSION: "1"
+    # Filled by CI from the SPARKLE_PRIVATE_KEY secret; empty = updater off.
+    SPARKLE_PUBLIC_KEY: ""
+    SWIFT_VERSION: "5.0"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+targets:
+  SlyyWriter-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/Sources
+      - path: App/Resources
+    dependencies:
+      - package: WriterKit
+      - package: Sparkle
+    info:
+      path: App/Generated/Info-macOS.plist
+      properties:
+        CFBundleDisplayName: Slyy Writer
+        CFBundleName: Slyy Writer
+        CFBundleDevelopmentRegion: en
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        SUFeedURL: https://github.com/mySlyy/Writer/releases/latest/download/appcast.xml
+        SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
+        SUEnableInstallerLauncherService: true
+        SUEnableAutomaticChecks: true
+        SUAutomaticallyUpdate: true
+        SUAllowsAutomaticUpdates: true
+        SUScheduledCheckInterval: 21600
+        SUVerifyUpdateBeforeExtraction: true
+        # Markdown files: the type (imported: John Gruber's identifier) and the app as their editor.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: net.daringfireball.markdown
+            UTTypeDescription: Markdown Document
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [md, markdown]
+              public.mime-type: [text/markdown]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Markdown Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Default
+            LSItemContentTypes: [net.daringfireball.markdown]
+          - CFBundleTypeName: Plain Text
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.plain-text]
+    entitlements:
+      path: App/Generated/SlyyWriter-macOS.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.print: true
+        com.apple.security.files.user-selected.read-write: true
+        # Sparkle's installer runs outside the sandbox and is reached over these XPC names.
+        com.apple.security.temporary-exception.mach-lookup.global-name:
+          - ai.slyy.writer-spks
+          - ai.slyy.writer-spki
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.slyy.writer
+        PRODUCT_NAME: Slyy Writer
+        PRODUCT_MODULE_NAME: SlyyWriter
+        ENABLE_HARDENED_RUNTIME: YES
+        COMBINE_HIDPI_IMAGES: YES
+      configs:
+        Release:
+          DEAD_CODE_STRIPPING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          STRIP_STYLE: all
