@@ -17,6 +17,7 @@ struct SlyyWriterApp: App {
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updater.checkForUpdates(nil) }
+                    .keyboardShortcut("u", modifiers: [.command, .option])
                     .disabled(!Self.canUpdate)
             }
         }
