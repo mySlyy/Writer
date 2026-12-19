@@ -195,8 +195,8 @@ private func websiteURL(_ text: String) -> URL? {
 }
 
 /// A brand from a website link: the toggles say what to take; the brand is kept at once, to edit in Settings.
-/// On top of Settings → Brands, and from a window's toolbar (`onImported` then picks the new brand there).
-struct ImportSettings: View {
+/// On top of Settings → Brands (`onImported` then selects the new brand).
+private struct ImportSettings: View {
     var onImported: (Brand) -> Void = { _ in }
     @EnvironmentObject private var library: BrandLibrary
     @AppStorage(Prefs.importLogo) private var logo = true

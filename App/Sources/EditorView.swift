@@ -13,7 +13,6 @@ struct EditorView: View {
     @SceneStorage(Prefs.applyBranding) private var applyBranding = true
     @State private var preview = PreviewHandle()
     @State private var problem: String?
-    @State private var addingBrand = false
 
     /// Picking a brand also makes it the default for new windows; a deleted or switched-off one falls back to Slyy.
     private var brandID: Binding<String> {
@@ -41,22 +40,9 @@ struct EditorView: View {
             Picker("Brand", selection: brandID) {
                 ForEach(library.store.usable) { Text($0.name).tag($0.id) }
             }
-            Button("Brand from Website…", systemImage: "globe") { addingBrand = true }
             Toggle("Apply branding", isOn: $applyBranding)
             Button("Export PDF", systemImage: "doc.richtext") { run(exportPDF) }
                 .keyboardShortcut("p")
-        }
-        .sheet(isPresented: $addingBrand) {
-            VStack(alignment: .trailing) {
-                ImportSettings { brand in
-                    brandID.wrappedValue = brand.id
-                    addingBrand = false
-                }
-                Button("Close") { addingBrand = false }
-                    .keyboardShortcut(.cancelAction)
-                    .padding()
-            }
-            .frame(width: 520, height: 400)
         }
         .alert("Slyy Writer", isPresented: Binding { problem != nil } set: { _ in problem = nil }) {
             Button("OK") {}

@@ -3,8 +3,8 @@
 A Markdown writer for macOS 14+: Markdown on the left, the rendered page on the right in a brand's colours,
 fonts, logo, header and footer.
 
-- **Brands**: Slyy built in. Your own brand comes from your website link (toolbar → Brand from Website…, or
-  the top of Settings → Brands): logo, colours, free Google Fonts, the imprint page's lines as the footer's left
+- **Brands**: Slyy built in. Your own brand comes from your website link (the top of
+  Settings → Brands): logo, colours, free Google Fonts, the imprint page's lines as the footer's left
   part. Middle and right parts are yours; "n/N" prints the page number ("1/3", the right part's default; write
   e.g. "Page n/N"). The brand is kept at once (Settings → Brands: edit, refresh colours, switch off or delete).
   The brand you last picked sticks for new windows; Slyy if it is switched off or deleted.
