@@ -1,8 +1,7 @@
-Slyy Writer 0.1.0
+Slyy Writer 0.1.1
 
-- First version: Markdown editor with a live, branded preview (Slyy, or your brand from your website link).
-- Your brand from your website link (toolbar → Brand from Website…): logo, colours, fonts and imprint lines, approved once.
-  Only for brands you may use.
-- Export PDF (header, footer, page numbers) writes the PDF to Downloads and opens it.
-- Fonts ship with the app; nothing loads from Google.
-- Opens .md files by double-click; automatic updates.
+- Brand colours come from your logo, not from the website's general UI colours.
+- Brands → Refresh Colours from Website reads the site's current colours.
+- Settings: brand import now sits in the Brands tab; switch a brand off with Active.
+- The brand you used last is the default for new windows.
+- Export PDF saves to Downloads and opens it; share it from there (e.g. attach in Slyy Mailr).
