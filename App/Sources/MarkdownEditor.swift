@@ -46,16 +46,12 @@ struct MarkdownEditor: NSViewRepresentable {
         }
     }
 
-    /// Colours the whole text again (Markdown marks span lines, e.g. code fences); in dark mode the brand's
-    /// colours are lightened so dark ones stay readable.
+    /// Colours the whole text again (Markdown marks span lines, e.g. code fences).
     static func colour(_ view: NSTextView, brand: Brand?) {
         guard let storage = view.textStorage else { return }
-        let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        func tone(_ hex: String?) -> NSColor {
-            let colour = hex.map { NSColor(hex: $0) } ?? .controlAccentColor
-            return dark ? colour.blended(withFraction: 0.45, of: .white) ?? colour : colour
-        }
-        let (primary, secondary) = (tone(brand?.primary), tone(brand?.secondary))
+        let primary = brand.map { readable($0.primary) } ?? .controlAccentColor
+        let secondary = brand.map { readable($0.secondary) } ?? .controlAccentColor
+        let tint = brand.map { readable($0.primary, alpha: 0.12) } ?? .controlAccentColor.withAlphaComponent(0.12)
         let plain: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 14, weight: .regular),
                                                     .foregroundColor: NSColor.textColor]
         let bold = NSFont.monospacedSystemFont(ofSize: 14, weight: .bold)
@@ -68,8 +64,7 @@ struct MarkdownEditor: NSViewRepresentable {
             case .quote:
                 storage.addAttribute(.foregroundColor, value: primary, range: range)
             case .code:
-                storage.addAttributes([.foregroundColor: primary, .backgroundColor: primary.withAlphaComponent(0.1)],
-                                      range: range)
+                storage.addAttributes([.foregroundColor: primary, .backgroundColor: tint], range: range)
             case .listMarker:
                 storage.addAttributes([.foregroundColor: secondary, .font: bold], range: range)
             case .emphasis, .link:
@@ -78,5 +73,18 @@ struct MarkdownEditor: NSViewRepresentable {
         }
         storage.endEditing()
         view.typingAttributes = plain
+    }
+
+    /// A brand colour that stays readable in dark and light mode, switching with the appearance: a dark colour
+    /// is lightened on the dark background, a light one darkened on the light background.
+    static func readable(_ hex: String, alpha: CGFloat = 1) -> NSColor {
+        let colour = NSColor(hex: hex)
+        return NSColor(name: nil) { appearance in
+            let luma = 0.2126 * colour.redComponent + 0.7152 * colour.greenComponent + 0.0722 * colour.blueComponent
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let toned = dark && luma < 0.45 ? colour.blended(withFraction: 0.5, of: .white)
+                : !dark && luma > 0.6 ? colour.blended(withFraction: 0.4, of: .black) : colour
+            return (toned ?? colour).withAlphaComponent(alpha)
+        }
     }
 }
