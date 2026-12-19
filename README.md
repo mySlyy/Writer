@@ -4,8 +4,10 @@ A Markdown writer for macOS 14+: Markdown on the left, the rendered page on the 
 fonts, logo, header and footer.
 
 - **Brands**: Slyy built in. Your own brand comes from your website link (toolbar → Brand from Website…, or
-  the top of Settings → Brands): logo, colours, free Google Fonts, footer lines from the imprint page. The brand is
-  kept at once (Settings → Brands: edit, refresh colours, switch off or delete). The brand you last picked sticks for new windows; Slyy if it is switched off or deleted.
+  the top of Settings → Brands): logo, colours, free Google Fonts, the imprint page's lines as the footer's left
+  part (middle and right parts are yours to fill). The brand is kept at once (Settings → Brands: edit, refresh
+  colours, switch off or delete). The brand you last picked sticks for new windows; Slyy if it is switched off
+  or deleted.
 - **Fonts ship with the app**; an imported brand's fonts are copied once at import. Nothing loads from Google.
 - **Apply branding** in the toolbar switches the brand's look, header and footer on or off.
 - **Export PDF** (A4, header, footer and page numbers on every page) writes the PDF to Downloads and opens it;

@@ -23,9 +23,12 @@ public enum PageTemplate {
         return "<header class=\"brand\">\(mark)</header>"
     }
 
+    /// Left, middle and right parts, one line per `<br>`.
     static func footer(_ brand: Brand) -> String {
-        let lines = brand.footerLines.filter { !$0.trimmed.isEmpty }.map { "<div>\($0.htmlEscaped)</div>" }
-        return lines.isEmpty ? "" : "<footer class=\"brand\">\(lines.joined())</footer>"
+        let parts = brand.footerParts
+        guard parts.contains(where: { !$0.isEmpty }) else { return "" }
+        let columns = parts.map { "<div>\($0.map(\.htmlEscaped).joined(separator: "<br>"))</div>" }
+        return "<footer class=\"brand\">\(columns.joined())</footer>"
     }
 
     static func css(_ brand: Brand?) -> String {
@@ -40,7 +43,10 @@ public enum PageTemplate {
         header.brand img { height: 36px; }
         header.brand span { font-size: 20px; font-weight: 700; color: var(--primary); }
         footer.brand { border-top: 1px solid var(--primary); margin-top: 32px; padding-top: 8px;
-          font-size: 10px; color: #666; }
+          font-size: 10px; color: #666; display: flex; gap: 16px; }
+        footer.brand div { flex: 1; }
+        footer.brand div:nth-child(2) { text-align: center; }
+        footer.brand div:nth-child(3) { text-align: right; }
         h1, h2, h3, h4, h5, h6 { color: var(--primary); line-height: 1.25; }
         a { color: var(--secondary); }
         code, pre { font-family: \(mono)ui-monospace, Menlo, monospace; font-size: 0.9em; }

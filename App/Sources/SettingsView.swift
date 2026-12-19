@@ -102,8 +102,11 @@ private struct BrandForm: View {
     @EnvironmentObject private var library: BrandLibrary
     @State private var refreshing = false
 
-    private var footer: Binding<String> {
-        Binding { brand.footerLines.joined(separator: "\n") } set: { brand.footerLines = $0.components(separatedBy: "\n") }
+    /// One footer part (0 left, 1 middle, 2 right) as text, one line each.
+    private func footer(_ column: Int) -> Binding<String> {
+        Binding { brand.footerColumns[column].joined(separator: "\n") } set: {
+            brand.footerColumns[column] = $0.components(separatedBy: "\n")
+        }
     }
 
     var body: some View {
@@ -126,9 +129,12 @@ private struct BrandForm: View {
                 TextField("Text font", text: $brand.bodyFont)
                 TextField("Code font", text: $brand.monoFont)
                 TextField("Logo URL", text: $brand.logoURL)
-                TextField("Footer lines", text: footer, axis: .vertical)
-                    .lineLimit(3...8)
-                    .multilineTextAlignment(.leading)
+                let parts: [LocalizedStringKey] = ["Footer left", "Footer middle", "Footer right"]
+                ForEach(0..<3, id: \.self) { column in
+                    TextField(parts[column], text: footer(column), axis: .vertical)
+                        .lineLimit(2...8)
+                        .multilineTextAlignment(.leading)
+                }
             }
             .disabled(brand.isBuiltIn)
             if !brand.isBuiltIn {

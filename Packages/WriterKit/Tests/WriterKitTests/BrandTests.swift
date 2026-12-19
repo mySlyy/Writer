@@ -129,7 +129,11 @@ final class BrandTests: XCTestCase {
                        "only the brand's fonts, nothing from Google")
         XCTAssertTrue(html.contains("--primary: #0077B5"))
         XCTAssertTrue(html.contains("<img src=\"https://acme.example/logo.webp\""))
-        XCTAssertTrue(html.contains("<div>Telefon: +49 30 123456</div>"))
+        XCTAssertTrue(html.contains("<div>ACME GmbH · Hauptstraße 1, 10115 Berlin<br>Telefon: +49 30 123456</div>"))
+        var parts = acme
+        parts.footerColumns[1] = ["", "Mitte"]
+        parts.footerRight = ["a<b"]
+        XCTAssertTrue(PageTemplate.footer(parts).hasSuffix("<div>Mitte</div><div>a&lt;b</div></footer>"))
         XCTAssertTrue(html.contains("<h1>Hi</h1>"))
         let plain = PageTemplate.html(markdown: "x", title: "x", brand: nil)
         XCTAssertFalse(plain.contains("class=\"brand\"") || plain.contains("googleapis"))

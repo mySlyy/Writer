@@ -16,8 +16,11 @@ public struct Brand: Codable, Identifiable, Hashable {
     public var monoFont: String
     /// https: or data: URL; "" = the brand name as a word mark.
     public var logoURL: String
-    /// Address, contact and legal lines for the page footer.
+    /// The footer's left lines: address, contact and legal lines.
     public var footerLines: [String]
+    /// The footer's middle and right lines (nil = none, as for brands stored before they existed).
+    public var footerMiddle: [String]?
+    public var footerRight: [String]?
     /// Switched off in Settings: kept, but not offered (nil = active, as for brands stored before the switch).
     public var inactive: Bool?
 
@@ -35,6 +38,14 @@ public struct Brand: Codable, Identifiable, Hashable {
         self.logoURL = logoURL
         self.footerLines = footerLines
     }
+
+    /// The footer's left (`footerLines`: address and legal lines from an import), middle and right lines.
+    public var footerColumns: [[String]] {
+        get { [footerLines, footerMiddle ?? [], footerRight ?? []] }
+        set { (footerLines, footerMiddle, footerRight) = (newValue[0], newValue[1], newValue[2]) }
+    }
+    /// The footer as the page shows it: blank lines left out.
+    public var footerParts: [[String]] { footerColumns.map { $0.filter { !$0.trimmed.isEmpty } } }
 
     public var isBuiltIn: Bool { Self.builtIn.contains { $0.id == id } }
     /// Usable unless switched off.

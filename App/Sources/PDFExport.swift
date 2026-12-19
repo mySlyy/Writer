@@ -4,7 +4,7 @@ import WebKit
 import WriterKit
 
 /// PDF of the preview on A4: WebKit lays out and pages the document (its print CSS hides the web header and footer),
-/// then every page gets the brand's header (logo or name, top left), footer lines (bottom left) and page number.
+/// then every page gets the brand's header (logo or name, top left), footer (left, middle, right) and page number.
 @MainActor
 enum PDFExport {
     private static let side: CGFloat = 56
@@ -60,7 +60,7 @@ enum PDFExport {
                 decorate(box, brand: brand, logo: logo, attributes: small)
             }
             let number = NSAttributedString(string: "\(index + 1) / \(document.pageCount)", attributes: small)
-            number.draw(at: NSPoint(x: box.maxX - side - number.size().width, y: 30))
+            number.draw(at: NSPoint(x: box.maxX - side - number.size().width, y: 16))
             context.endPDFPage()
         }
         context.closePDF()
@@ -79,12 +79,19 @@ enum PDFExport {
         }
         primary.setFill()
         NSRect(x: side, y: box.maxY - band + 16, width: box.width - 2 * side, height: 1.5).fill()
-        let lines = brand.footerLines.filter { !$0.trimmed.isEmpty }
-        guard !lines.isEmpty else { return }
-        for (row, line) in lines.reversed().enumerated() {
-            NSAttributedString(string: line, attributes: attributes).draw(at: NSPoint(x: side, y: 30 + CGFloat(row) * 10))
+        // Footer: left, centred and right parts, top-aligned.
+        let parts = brand.footerParts
+        let rows = parts.map(\.count).max() ?? 0
+        guard rows > 0 else { return }
+        let width = box.width - 2 * side
+        for (column, lines) in parts.enumerated() {
+            for (row, line) in lines.enumerated() {
+                let text = NSAttributedString(string: line, attributes: attributes)
+                let x = side + (width - text.size().width) * CGFloat(column) / 2
+                text.draw(at: NSPoint(x: x, y: 30 + CGFloat(rows - 1 - row) * 10))
+            }
         }
-        NSRect(x: side, y: 30 + CGFloat(lines.count) * 10 + 4, width: box.width - 2 * side, height: 0.5).fill()
+        NSRect(x: side, y: 30 + CGFloat(rows) * 10 + 4, width: width, height: 0.5).fill()
     }
 }
 
