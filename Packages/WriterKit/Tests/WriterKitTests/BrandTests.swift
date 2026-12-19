@@ -132,8 +132,10 @@ final class BrandTests: XCTestCase {
         XCTAssertTrue(html.contains("<div>ACME GmbH · Hauptstraße 1, 10115 Berlin<br>Telefon: +49 30 123456</div>"))
         var parts = acme
         parts.footerColumns[1] = ["", "Mitte"]
-        parts.footerRight = ["a<b"]
-        XCTAssertTrue(PageTemplate.footer(parts).hasSuffix("<div>Mitte</div><div>a&lt;b</div></footer>"))
+        XCTAssertTrue(PageTemplate.footer(parts).hasSuffix("<div>Mitte</div><div>1/1</div></footer>"), "n/N by default")
+        parts.footerRight = ["a<b", "Page n/N"]
+        XCTAssertTrue(PageTemplate.footer(parts).hasSuffix("<div>Mitte</div><div>a&lt;b<br>Page 1/1</div></footer>"))
+        XCTAssertEqual(parts.footerParts(page: 2, of: 3)[2], ["a<b", "Page 2/3"])
         XCTAssertTrue(html.contains("<h1>Hi</h1>"))
         let plain = PageTemplate.html(markdown: "x", title: "x", brand: nil)
         XCTAssertFalse(plain.contains("class=\"brand\"") || plain.contains("googleapis"))

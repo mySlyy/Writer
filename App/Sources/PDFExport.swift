@@ -4,7 +4,8 @@ import WebKit
 import WriterKit
 
 /// PDF of the preview on A4: WebKit lays out and pages the document (its print CSS hides the web header and footer),
-/// then every page gets the brand's header (logo or name, top left), footer (left, middle, right) and page number.
+/// then every page gets the brand's header (logo or name, top left), footer (left, middle, right; the page number
+/// where it says "n/N"). Without branding, just the page number.
 @MainActor
 enum PDFExport {
     private static let side: CGFloat = 56
@@ -57,16 +58,17 @@ enum PDFExport {
             context.beginPDFPage(nil)
             page.draw(with: .mediaBox, to: context)
             if let brand {
-                decorate(box, brand: brand, logo: logo, attributes: small)
+                decorate(box, brand: brand, logo: logo)
             }
-            let number = NSAttributedString(string: "\(index + 1) / \(document.pageCount)", attributes: small)
-            number.draw(at: NSPoint(x: box.maxX - side - number.size().width, y: 16))
+            let (number, pages) = (index + 1, document.pageCount)
+            let parts = brand?.footerParts(page: number, of: pages) ?? [[], [], ["\(number)/\(pages)"]]
+            footer(box, parts, rule: brand.map { NSColor(hex: $0.primary) }, attributes: small)
             context.endPDFPage()
         }
         context.closePDF()
     }
 
-    private static func decorate(_ box: CGRect, brand: Brand, logo: NSImage?, attributes: [NSAttributedString.Key: Any]) {
+    private static func decorate(_ box: CGRect, brand: Brand, logo: NSImage?) {
         let primary = NSColor(hex: brand.primary)
         if let logo, logo.size.height > 0 {
             let height: CGFloat = 26
@@ -79,8 +81,11 @@ enum PDFExport {
         }
         primary.setFill()
         NSRect(x: side, y: box.maxY - band + 16, width: box.width - 2 * side, height: 1.5).fill()
-        // Footer: left, centred and right parts, top-aligned.
-        let parts = brand.footerParts
+    }
+
+    /// Left, centred and right parts, top-aligned, under a thin `rule` line in the brand's colour.
+    private static func footer(_ box: CGRect, _ parts: [[String]], rule: NSColor?,
+                               attributes: [NSAttributedString.Key: Any]) {
         let rows = parts.map(\.count).max() ?? 0
         guard rows > 0 else { return }
         let width = box.width - 2 * side
@@ -91,6 +96,8 @@ enum PDFExport {
                 text.draw(at: NSPoint(x: x, y: 30 + CGFloat(rows - 1 - row) * 10))
             }
         }
+        guard let rule else { return }
+        rule.setFill()
         NSRect(x: side, y: 30 + CGFloat(rows) * 10 + 4, width: width, height: 0.5).fill()
     }
 }

@@ -18,7 +18,7 @@ public struct Brand: Codable, Identifiable, Hashable {
     public var logoURL: String
     /// The footer's left lines: address, contact and legal lines.
     public var footerLines: [String]
-    /// The footer's middle and right lines (nil = none, as for brands stored before they existed).
+    /// The footer's middle and right lines; nil: none in the middle, the page number ("n/N") on the right.
     public var footerMiddle: [String]?
     public var footerRight: [String]?
     /// Switched off in Settings: kept, but not offered (nil = active, as for brands stored before the switch).
@@ -41,11 +41,15 @@ public struct Brand: Codable, Identifiable, Hashable {
 
     /// The footer's left (`footerLines`: address and legal lines from an import), middle and right lines.
     public var footerColumns: [[String]] {
-        get { [footerLines, footerMiddle ?? [], footerRight ?? []] }
+        get { [footerLines, footerMiddle ?? [], footerRight ?? ["n/N"]] }
         set { (footerLines, footerMiddle, footerRight) = (newValue[0], newValue[1], newValue[2]) }
     }
-    /// The footer as the page shows it: blank lines left out.
-    public var footerParts: [[String]] { footerColumns.map { $0.filter { !$0.trimmed.isEmpty } } }
+    /// The footer as page `page` of `pages` shows it: blank lines left out, "n/N" as the page number ("1/3").
+    public func footerParts(page: Int = 1, of pages: Int = 1) -> [[String]] {
+        footerColumns.map { lines in
+            lines.filter { !$0.trimmed.isEmpty }.map { $0.replacingOccurrences(of: "n/N", with: "\(page)/\(pages)") }
+        }
+    }
 
     public var isBuiltIn: Bool { Self.builtIn.contains { $0.id == id } }
     /// Usable unless switched off.

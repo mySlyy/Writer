@@ -25,7 +25,7 @@ public enum PageTemplate {
 
     /// Left, middle and right parts, one line per `<br>`.
     static func footer(_ brand: Brand) -> String {
-        let parts = brand.footerParts
+        let parts = brand.footerParts()
         guard parts.contains(where: { !$0.isEmpty }) else { return "" }
         let columns = parts.map { "<div>\($0.map(\.htmlEscaped).joined(separator: "<br>"))</div>" }
         return "<footer class=\"brand\">\(columns.joined())</footer>"
