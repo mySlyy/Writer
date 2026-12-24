@@ -133,3 +133,14 @@ fn editor_marks_with_richedit_line_ends() {
     let cr: Vec<u16> = lf.iter().map(|&c| if c == 10 { 13 } else { c }).collect();
     assert_eq!(marks(&lf), marks(&cr));
 }
+
+/// A long line without brackets or backticks (a data: picture, minified text) is coloured in one pass, not
+/// scanned again from every character: the editor colours after each pause in typing.
+#[test]
+fn editor_marks_on_long_lines() {
+    let started = std::time::Instant::now();
+    let picture = utf16(&format!("![x](data:image/png;base64,{})\n", "A".repeat(200_000)));
+    assert_eq!(marks(&picture), [(0, picture.len() - 1, Mark::Link)]);
+    assert!(marks(&utf16(&"word ".repeat(40_000))).is_empty());
+    assert!(started.elapsed().as_millis() < 1000, "{:?}", started.elapsed());
+}

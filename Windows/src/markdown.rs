@@ -510,13 +510,21 @@ pub fn marks(text: &[u16]) -> Vec<(usize, usize, Mark)> {
         }
     }
     scan(text, &mut out, Mark::Emphasis, |i| emphasis_mark(text, i));
+    // Each pattern looks for its first character before scanning on: a long line without one (a data: picture)
+    // is not scanned again from every character.
     scan(text, &mut out, Mark::Link, |i| {
         let k = if is(i, b'!') { i + 1 } else { i };
-        let close = (k + 1..text.len()).find(|&j| is(j, b']') || eol(at(j))).filter(|_| is(k, b'['))?;
+        if !is(k, b'[') {
+            return None;
+        }
+        let close = (k + 1..text.len()).find(|&j| is(j, b']') || eol(at(j)))?;
         let paren = (close + 2..text.len()).find(|&j| is(j, b')') || eol(at(j)))?;
         (is(close, b']') && is(close + 1, b'(') && is(paren, b')')).then_some(paren + 1)
     });
     scan(text, &mut out, Mark::Code, |i| {
+        if !is(i, b'`') {
+            return None;
+        }
         let fence = |k: usize| is(k, b'`') && is(k + 1, b'`') && is(k + 2, b'`');
         if (i == 0 || eol(at(i - 1))) && fence(i) {
             let mut line = line_end(i);
@@ -527,7 +535,7 @@ pub fn marks(text: &[u16]) -> Vec<(usize, usize, Mark)> {
                 line = line_end(line + 1);
             }
         }
-        let end = (i + 1..text.len()).find(|&j| is(j, b'`') || eol(at(j))).filter(|_| is(i, b'`'))?;
+        let end = (i + 1..text.len()).find(|&j| is(j, b'`') || eol(at(j)))?;
         (end > i + 1 && is(end, b'`')).then_some(end + 1)
     });
     out
