@@ -24,31 +24,23 @@ impl Json {
     }
 
     pub fn get(&self, key: &str) -> Option<&Json> {
-        match self {
-            Json::Obj(o) => o.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
-        }
+        let Json::Obj(o) = self else { return None };
+        o.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     pub fn str(&self) -> Option<&str> {
-        match self {
-            Json::Str(s) => Some(s),
-            _ => None,
-        }
+        let Json::Str(s) = self else { return None };
+        Some(s)
     }
 
     pub fn num(&self) -> Option<f64> {
-        match self {
-            Json::Num(n) => Some(*n),
-            _ => None,
-        }
+        let Json::Num(n) = self else { return None };
+        Some(*n)
     }
 
     pub fn arr(&self) -> &[Json] {
-        match self {
-            Json::Arr(a) => a,
-            _ => &[],
-        }
+        let Json::Arr(a) = self else { return &[] };
+        a
     }
 
     /// One line, no spaces (haven.v1 framing).
@@ -244,38 +236,34 @@ impl Parser<'_> {
                 self.i += 1;
             }
             out.push_str(core::str::from_utf8(&self.b[start..self.i]).ok()?);
-            match *self.b.get(self.i)? {
-                b'"' => {
-                    self.i += 1;
-                    return Some(out);
-                }
-                _ => {
-                    self.i += 1;
-                    let c = *self.b.get(self.i)?;
-                    self.i += 1;
-                    match c {
-                        b'"' | b'\\' | b'/' => out.push(c as char),
-                        b'b' => out.push('\u{8}'),
-                        b'f' => out.push('\u{c}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let hi = self.hex4()?;
-                            let code = if (0xD800..0xDC00).contains(&hi) && self.eat("\\u") {
-                                let lo = self.hex4()?;
-                                if !(0xDC00..0xE000).contains(&lo) {
-                                    return None;
-                                }
-                                0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
-                            } else {
-                                hi
-                            };
-                            out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+            if *self.b.get(self.i)? == b'"' {
+                self.i += 1;
+                return Some(out);
+            }
+            self.i += 1;
+            let c = *self.b.get(self.i)?;
+            self.i += 1;
+            match c {
+                b'"' | b'\\' | b'/' => out.push(c as char),
+                b'b' => out.push('\u{8}'),
+                b'f' => out.push('\u{c}'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                b'u' => {
+                    let hi = self.hex4()?;
+                    let code = if (0xD800..0xDC00).contains(&hi) && self.eat("\\u") {
+                        let lo = self.hex4()?;
+                        if !(0xDC00..0xE000).contains(&lo) {
+                            return None;
                         }
-                        _ => return None,
-                    }
+                        0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                    } else {
+                        hi
+                    };
+                    out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
                 }
+                _ => return None,
             }
         }
     }

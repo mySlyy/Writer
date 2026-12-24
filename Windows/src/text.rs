@@ -66,10 +66,8 @@ pub fn decode(bytes: &[u8]) -> Result<(String, Format), Problem> {
 /// so or most of it is (no fewer valid characters past ASCII than invalid bytes: a code page rarely gives a valid
 /// one), its bytes that are not UTF-8 in the code page; any other file in the code page as a whole. Saved as UTF-8.
 pub fn not_utf8(bytes: &[u8], ansi: impl Fn(&[u8]) -> String) -> (String, Format) {
-    let (body, encoding) = match bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        Some(rest) => (rest, Encoding::Utf8Bom),
-        None => (bytes, Encoding::Utf8),
-    };
+    let (body, encoding) =
+        bytes.strip_prefix(b"\xEF\xBB\xBF").map_or((bytes, Encoding::Utf8), |rest| (rest, Encoding::Utf8Bom));
     let (mut valid, mut invalid) = (0, 0);
     for chunk in body.utf8_chunks() {
         valid += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
