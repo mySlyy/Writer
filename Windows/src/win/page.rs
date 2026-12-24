@@ -182,10 +182,8 @@ pub fn export() {
     let fail = |why: &str| {
         ask(a.window.get(), &format!("The PDF could not be made.\n\n{why}"), MB_OK | MB_ICONERROR);
     };
-    let out_w = wide(&out);
-    if unsafe { DeleteFileW(out_w.as_ptr()) } == 0 && file::stamp(&out).is_some() {
-        return fail(&format!("{out} is open in another program. Close it, then export again."));
-    }
+    // Printed beside it first: an earlier export stays until the new one is complete, as on macOS.
+    let temp = wide(&format!("{out}.{}.tmp", unsafe { GetCurrentProcessId() }));
     // DEVMODEW: dmSize, dmFields (DM_ORIENTATION | DM_PAPERSIZE), portrait, A4.
     let mut mode = [0u8; 220];
     mode[68..70].copy_from_slice(&220u16.to_le_bytes());
@@ -224,7 +222,7 @@ pub fn export() {
     set_rtf(body, &page_rtf(brand.as_ref(), width, false));
     let name = wide(&title);
     let size = core::mem::size_of::<DocInfo>() as i32;
-    let doc = DocInfo { size, name: name.as_ptr(), output: out_w.as_ptr(), datatype: null(), kind: 0 };
+    let doc = DocInfo { size, name: name.as_ptr(), output: temp.as_ptr(), datatype: null(), kind: 0 };
     let twips = |pt: i32, offset: i32, dpi: i32| pt * 20 - offset * 1440 / dpi;
     let mut fr = FormatRange {
         dc,
@@ -272,10 +270,23 @@ pub fn export() {
         };
         DeleteDC(dc);
     }
-    if !ok {
-        return fail("Windows could not print to \"Microsoft Print to PDF\".");
+    let out_w = wide(&out);
+    if !ok || unsafe { MoveFileExW(temp.as_ptr(), out_w.as_ptr(), 1 | 8) } == 0 {
+        // REPLACE_EXISTING | WRITE_THROUGH
+        let error = unsafe { GetLastError() };
+        unsafe { DeleteFileW(temp.as_ptr()) };
+        if !ok {
+            return fail("Windows could not print to \"Microsoft Print to PDF\".");
+        }
+        let why = "If it is open in another program, close it, then export again.";
+        return fail(&format!("{out} could not be replaced. {why}\n\n{}", error_text(error)));
     }
-    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) };
+    // Above 32: an app took the file.
+    if unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) } as usize <= 32 {
+        let why = "no app is set for PDF files, or it could not start";
+        let note = format!("The PDF is saved as {out}.\n\nWindows did not open it: {why}.");
+        ask(a.window.get(), &note, MB_OK | MB_ICONINFO);
+    }
 }
 
 /// The logo as the preview shows it: never downloaded here, which would hold the window up to a minute.
