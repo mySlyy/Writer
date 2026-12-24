@@ -7,7 +7,7 @@ use core::cell::{Cell, RefCell, UnsafeCell};
 use writer::brand::{readable, rgb, Brand, BrandStore};
 use writer::markdown::{marks, Mark};
 
-pub const VERSION: &str = "0.1.7";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Commands: menus, shortcuts and toolbar.
 pub const NEW: u16 = 1;
