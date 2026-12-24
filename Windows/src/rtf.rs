@@ -698,3 +698,43 @@ impl<'a> Writer<'a> {
         self.out.push_str("\\row\n");
     }
 }
+
+/// Blanks the author in a PDF's document information, which follows its streams: Microsoft Print to PDF gives the
+/// Windows account's full name, and the macOS app's PDFs have none. Spaces of the same length keep the offsets in
+/// the cross-reference table right. False when there is no author to blank.
+pub fn blank_pdf_author(pdf: &mut [u8]) -> bool {
+    let from = pdf.windows(9).rposition(|w| w == b"endstream").unwrap_or(0);
+    let Some(at) = pdf[from..].windows(7).position(|w| w == b"/Author").map(|n| from + n) else { return false };
+    let mut end = at + 7;
+    while pdf.get(end).is_some_and(u8::is_ascii_whitespace) {
+        end += 1;
+    }
+    match pdf.get(end) {
+        // A string: backslash escapes, and parentheses that pair within it.
+        Some(b'(') => {
+            let mut depth = 0;
+            while let Some(&c) = pdf.get(end) {
+                end += 1;
+                match c {
+                    b'\\' => end += 1,
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+            if depth != 0 {
+                return false;
+            }
+        }
+        Some(b'<') => match pdf[end..].iter().position(|&c| c == b'>') {
+            Some(n) => end += n + 1,
+            None => return false,
+        },
+        _ => return false,
+    }
+    pdf[at..end].fill(b' ');
+    true
+}

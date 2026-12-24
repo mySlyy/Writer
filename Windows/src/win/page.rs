@@ -183,7 +183,8 @@ pub fn export() {
         ask(a.window.get(), &format!("The PDF could not be made.\n\n{why}"), MB_OK | MB_ICONERROR);
     };
     // Printed beside it first: an earlier export stays until the new one is complete, as on macOS.
-    let temp = wide(&format!("{out}.{}.tmp", unsafe { GetCurrentProcessId() }));
+    let temp_path = format!("{out}.{}.tmp", unsafe { GetCurrentProcessId() });
+    let temp = wide(&temp_path);
     // DEVMODEW: dmSize, dmFields (DM_ORIENTATION | DM_PAPERSIZE), portrait, A4.
     let mut mode = [0u8; 220];
     mode[68..70].copy_from_slice(&220u16.to_le_bytes());
@@ -284,6 +285,10 @@ pub fn export() {
         };
         DeleteDC(dc);
     }
+    // Complete when EndDoc returns; without the author the driver gives it, the Windows account's full name.
+    ok = ok
+        && file::read(&temp_path)
+            .is_ok_and(|mut pdf| !rtf::blank_pdf_author(&mut pdf) || file::write_atomic(&temp_path, &pdf).is_ok());
     let out_w = wide(&out);
     if !ok || unsafe { MoveFileExW(temp.as_ptr(), out_w.as_ptr(), 1 | 8) } == 0 {
         // REPLACE_EXISTING | WRITE_THROUGH

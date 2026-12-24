@@ -312,3 +312,22 @@ fn local_picture_paths() {
         assert_eq!(rtf::picture_path(src, dir), None, "{src}");
     }
 }
+
+/// Microsoft Print to PDF gives the Windows account's full name as the PDF's author: blanked where it stands, so
+/// the cross-reference table's offsets stay right. Not in a stream, which comes before the document information.
+#[test]
+fn pdf_author_blanked() {
+    let streams = &b"1 0 obj\n<< /Length 20 >>\nstream\n/Author (in a stream)\nendstream\nendobj\n9 0 obj\n<<\n"[..];
+    let entry = &b"/Author (\xfe\xff\x00a\\)(b) c)"[..];
+    let rest = &b"\n/Title (t)\n>>\nendobj\nxref\n"[..];
+    let mut pdf = [streams, entry, rest].concat();
+    assert!(rtf::blank_pdf_author(&mut pdf));
+    assert_eq!(pdf, [streams, &vec![b' '; entry.len()], rest].concat());
+    assert!(!rtf::blank_pdf_author(&mut pdf), "blanked once");
+    let mut hex = b"endstream\n<< /Author <FEFF0041> /Title (t) >>".to_vec();
+    assert!(rtf::blank_pdf_author(&mut hex));
+    assert_eq!(hex, b"endstream\n<<                    /Title (t) >>");
+    let mut open = b"endstream\n<< /Author (no end >>".to_vec();
+    assert!(!rtf::blank_pdf_author(&mut open));
+    assert_eq!(open, b"endstream\n<< /Author (no end >>", "left as it is");
+}
