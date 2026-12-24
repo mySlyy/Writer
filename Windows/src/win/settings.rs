@@ -153,12 +153,21 @@ fn create(w: H) {
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
     add(w, "BUTTON", "Open .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
-    add(w, "STATIC", "Checking...", 0, HAVEN, (160, 76, 540, 20));
-    heading(w, "Brands", (16, 110, 200, 20));
+    add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 540, 20));
+    // Alt and the underlined letter of a label go to its field (or the list), as in any Windows dialog.
+    heading(w, "&Brands", (16, 110, 200, 20));
     add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 400));
     add(w, "BUTTON", "New Brand", tab, NEW, (16, 544, 190, 28));
-    let labels =
-        ["Name", "Website", "Headings colour", "Link colour", "Text colour", "Text font", "Code font", "Logo URL"];
+    let labels = [
+        "&Name",
+        "&Website",
+        "&Headings colour",
+        "&Link colour",
+        "Te&xt colour",
+        "Text &font",
+        "&Code font",
+        "L&ogo URL",
+    ];
     let rows = [136, 168, 236, 268, 300, 332, 364, 396];
     // A label is level with its field's text, which an edit draws inside its border and a pixel lower.
     let down = unsafe { GetSystemMetricsForDpi(46, app::dpi() as u32) } + 1; // SM_CYEDGE
@@ -175,7 +184,7 @@ fn create(w: H) {
         }
     }
     add(w, "BUTTON", "Refresh Colours from Website", tab, REFRESH, (460, 200, 240, 28));
-    label("Footer", 428);
+    label("Foote&r", 428);
     for (n, align) in [0, ES_CENTER, ES_RIGHT].iter().enumerate() {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
         // A label of no size names each box for screen readers, as on macOS.
@@ -186,8 +195,10 @@ fn create(w: H) {
     add(w, "BUTTON", "Active (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 360, 22));
     add(w, "BUTTON", "Delete Brand", tab, DELETE, (340, 572, 120, 28));
     add(w, "BUTTON", "Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
-    add(w, "STATIC", "", 0, ERROR, (222, 610, 480, 34));
+    add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 480, 34));
     fill_list(None);
+    // Keys go to a control from the start: the list, where a brand is chosen.
+    unsafe { SetFocus(item(LIST)) };
     let status = w as usize;
     net::thread(move || net::post(status, WM_STATUS, assist::status()));
 }

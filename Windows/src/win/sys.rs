@@ -523,6 +523,7 @@ pub const BS_DEFPUSHBUTTON: u32 = 1;
 pub const BS_AUTOCHECKBOX: u32 = 3;
 pub const CBS_DROPDOWNLIST: u32 = 3;
 pub const LBS_NOTIFY: u32 = 1;
+pub const SS_NOPREFIX: u32 = 0x80;
 pub const SS_NOTIFY: u32 = 0x100;
 pub const SS_CENTERIMAGE: u32 = 0x200;
 

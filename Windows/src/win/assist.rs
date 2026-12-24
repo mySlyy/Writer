@@ -124,16 +124,18 @@ fn create(w: H) {
     };
     let whole = job().is_some_and(|j| j.range.min == 0 && j.range.max as usize == editor_text().len());
     let what = if whole { "the whole document" } else { "the selected text" };
-    add("STATIC", &format!("What should change in {what}?"), 0, 0);
+    add("STATIC", &format!("&What should change in {what}?"), 0, 0);
     add("EDIT", "", ES_AUTOHSCROLL | WS_TABSTOP, INSTRUCTION);
     add("BUTTON", "Revise", BS_DEFPUSHBUTTON | WS_TABSTOP, REVISE);
     add("BUTTON", "Close", WS_TABSTOP, STOP);
     add(
         "STATIC",
         "Runs on Slyy Haven with the model your company set up. Nothing changes until you choose Replace.",
-        0,
+        SS_NOPREFIX, // Haven's messages are shown as they are, an & included
         STATUS,
     );
+    // A label of no size names the box for screen readers; without it, it takes the changing status line's text.
+    add("STATIC", "Revision", 0, 0);
     add("EDIT", "", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, RESULT);
     add("BUTTON", "Replace", WS_TABSTOP, REPLACE);
     unsafe {
