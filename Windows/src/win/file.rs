@@ -6,7 +6,7 @@ use super::sys::*;
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use writer::json::{obj, s, Json};
-use writer::text::{decode, encode, fingerprint, lines, Encoding, Format, Problem};
+use writer::text::{decode, encode, fingerprint, not_utf8, Format, Problem};
 
 /// Larger files are not opened: RichEdit would hold them, but no one writes Markdown this long.
 const MAX_FILE: i64 = 64 << 20;
@@ -247,16 +247,19 @@ pub fn open_path(path: &str) {
         Ok(b) => b,
         Err(e) => return problem(&format!("{path} could not be opened.\n\n{}", error_text(e))),
     };
+    let ansi = |b: &[u8]| {
+        let n = unsafe { MultiByteToWideChar(0, 0, b.as_ptr(), b.len() as i32, null_mut(), 0) };
+        let mut w = alloc::vec![0u16; n.max(0) as usize];
+        unsafe { MultiByteToWideChar(0, 0, b.as_ptr(), b.len() as i32, w.as_mut_ptr(), n) };
+        String::from_utf16_lossy(&w)
+    };
     let (text, format) = match decode(&bytes) {
         Ok(found) => found,
         Err(Problem::NotUtf8) => {
-            let n = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, null_mut(), 0) };
-            let mut w = alloc::vec![0u16; n.max(0) as usize];
-            unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, w.as_mut_ptr(), n) };
-            let (text, crlf) = lines(&String::from_utf16_lossy(&w));
-            let note = "This file is not UTF-8. It was read in the Windows code page and will be saved as UTF-8.";
+            let note = "Parts of this file are not UTF-8: they were read in the Windows code page. The file will be \
+                        saved as UTF-8.";
             ask(a.window.get(), note, MB_OK | MB_ICONINFO);
-            (text, Format { encoding: Encoding::Utf8, crlf })
+            not_utf8(&bytes, ansi)
         }
         Err(Problem::NotText) => return problem(&format!("{path} is not a text file.")),
     };

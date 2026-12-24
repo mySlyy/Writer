@@ -1,6 +1,6 @@
 //! A file's bytes as text and back, keeping what the file had: its byte order mark, its encoding and its line ends.
 //! The macOS app reads UTF-8 (anything else lossily) and writes UTF-8; Windows files also come as UTF-16 or in the
-//! ANSI code page, which the app decodes itself when `decode` says NotUtf8.
+//! ANSI code page, which `not_utf8` reads with the app's decoder when `decode` says NotUtf8.
 
 use alloc::{string::String, vec::Vec};
 
@@ -60,6 +60,28 @@ pub fn decode(bytes: &[u8]) -> Result<(String, Format), Problem> {
     }
     let (text, crlf) = lines(&text);
     Ok((text, Format { encoding, crlf }))
+}
+
+/// A file `decode` found not UTF-8, with `ansi` reading bytes in the ANSI code page. Read as UTF-8 when a BOM says
+/// so or most of it is (no fewer valid characters past ASCII than invalid bytes: a code page rarely gives a valid
+/// one), its bytes that are not UTF-8 in the code page; any other file in the code page as a whole. Saved as UTF-8.
+pub fn not_utf8(bytes: &[u8], ansi: impl Fn(&[u8]) -> String) -> (String, Format) {
+    let (body, encoding) = match bytes.strip_prefix(b"\xEF\xBB\xBF") {
+        Some(rest) => (rest, Encoding::Utf8Bom),
+        None => (bytes, Encoding::Utf8),
+    };
+    let (mut valid, mut invalid) = (0, 0);
+    for chunk in body.utf8_chunks() {
+        valid += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        invalid += !chunk.invalid().is_empty() as usize;
+    }
+    let text = if encoding == Encoding::Utf8Bom || valid >= invalid {
+        body.utf8_chunks().map(|chunk| String::from(chunk.valid()) + &ansi(chunk.invalid())).collect()
+    } else {
+        ansi(body)
+    };
+    let (text, crlf) = lines(&text);
+    (text, Format { encoding, crlf })
 }
 
 /// The text with "\n" line ends, and whether its first line ended in "\r\n".
