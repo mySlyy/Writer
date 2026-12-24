@@ -526,6 +526,7 @@ pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_CTLCOLORBTN: u32 = 0x0135;
+pub const WM_HSCROLL: u32 = 0x0114;
 pub const WM_VSCROLL: u32 = 0x0115;
 pub const WM_MOUSEWHEEL: u32 = 0x020A;
 pub const WM_CTLCOLORSTATIC: u32 = 0x0138;

@@ -28,9 +28,11 @@ const WM_STATUS: u32 = WM_APP + 3;
 type Colours = Result<[String; 3], String>;
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
-/// How far the form is scrolled, in pixels: only when the screen is shorter than the form (1080p at 150%).
-static SCROLLED: AtomicI32 = AtomicI32::new(0);
-const HEIGHT: i32 = 650;
+/// How far the form is scrolled across and down, in pixels: only when the screen is too small for the form (1080p at
+/// 150% is too short, 1366 x 768 at 175% too narrow as well).
+static SCROLLED: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+/// The form's width and height. Its controls stay where they are; the window scrolls over them.
+const SIZE: [i32; 2] = [840, 650];
 
 pub const CLASS: &str = "SlyyWriterSettings";
 
@@ -40,20 +42,24 @@ pub fn show() {
         unsafe { SetForegroundWindow(open) };
         return;
     }
-    let mut r = Rect { left: 0, top: 0, right: scale(840), bottom: scale(HEIGHT) };
+    let mut r = Rect { left: 0, top: 0, right: scale(SIZE[0]), bottom: scale(SIZE[1]) };
     let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
         let (main_window, dpi) = (app().window.get(), GetDpiForWindow(app().window.get()));
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
-        // On the screen beside the main window; when it is too short, as tall as it is, and the form scrolls.
+        // On the screen beside the main window. On a screen too narrow or too short for it, as wide or as tall as the
+        // screen with room for a scroll bar, and the form scrolls.
         let (main, mut screen) = (rect(main_window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
         GetMonitorInfoW(MonitorFromWindow(main_window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
         let work = screen.work;
-        let height = (r.bottom - r.top).min(work.bottom - work.top);
-        if height < r.bottom - r.top {
+        let (fit_x, fit_y) = (work.right - work.left, work.bottom - work.top);
+        if r.right - r.left > fit_x {
+            r.bottom += GetSystemMetricsForDpi(3, dpi); // SM_CYHSCROLL
+        }
+        if r.bottom - r.top > fit_y {
             r.right += GetSystemMetricsForDpi(2, dpi); // SM_CXVSCROLL
         }
-        let width = r.right - r.left;
+        let (width, height) = ((r.right - r.left).min(fit_x), (r.bottom - r.top).min(fit_y));
         let x = (main.left + scale(40)).min(work.right - width).max(work.left);
         let y = (main.top + scale(40)).min(work.bottom - height).max(work.top);
         let w = new_window(0, CLASS, "Settings", style, (x, y, width, height), main_window, null_mut());
@@ -61,12 +67,14 @@ pub fn show() {
     }
 }
 
-/// Scrolls the form to `to` pixels (kept within the bar's range) and its controls with it.
-fn scroll(w: H, to: i32) {
-    let bar = ScrollInfo { size: 28, mask: 4, pos: to, ..Default::default() }; // SIF_POS
-    let now = unsafe { SetScrollInfo(w, 1, &bar, 1) };
-    let before = SCROLLED.swap(now, Ordering::Relaxed);
-    unsafe { ScrollWindowEx(w, 0, before - now, null(), null(), null_mut(), null_mut(), 7) };
+/// Scrolls the form across (`bar` 0, SB_HORZ) or down (1, SB_VERT) to `to` pixels, kept within the bar's range, and
+/// its controls with it.
+fn scroll(w: H, bar: usize, to: i32) {
+    let info = ScrollInfo { size: 28, mask: 4, pos: to, ..Default::default() }; // SIF_POS
+    let now = unsafe { SetScrollInfo(w, bar as i32, &info, 1) };
+    let by = SCROLLED[bar].swap(now, Ordering::Relaxed) - now;
+    let (dx, dy) = if bar == 0 { (by, 0) } else { (0, by) };
+    unsafe { ScrollWindowEx(w, dx, dy, null(), null(), null_mut(), null_mut(), 7) };
     // children, redraw
 }
 
@@ -78,11 +86,15 @@ pub fn reveal(w: H) {
     }
     let (client, f, mut origin) = (rect(w, GetClientRect), rect(focus, GetWindowRect), [0, 0]);
     unsafe { ScreenToClient(w, &mut origin) };
-    let (top, bottom, now) = (f.top + origin[1], f.bottom + origin[1], SCROLLED.load(Ordering::Relaxed));
-    if top < 0 {
-        scroll(w, now + top - scale(8));
-    } else if bottom > client.bottom {
-        scroll(w, now + bottom - client.bottom + scale(8));
+    for bar in 0..2 {
+        let (start, end) = ([f.left, f.top][bar] + origin[bar], [f.right, f.bottom][bar] + origin[bar]);
+        let (edge, now) = ([client.right, client.bottom][bar], SCROLLED[bar].load(Ordering::Relaxed));
+        if start < 0 {
+            scroll(w, bar, now + start - scale(8));
+        } else if end > edge {
+            // A control larger than the window keeps its start in view.
+            scroll(w, bar, now + (end - edge + scale(8)).min(start - scale(8)));
+        }
     }
 }
 
@@ -356,13 +368,19 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
     match m {
         WM_CREATE => {
             create(w);
-            SCROLLED.store(0, Ordering::Relaxed);
-            let page = rect(w, GetClientRect).bottom as u32;
-            let bar = ScrollInfo { size: 28, mask: 3, max: scale(HEIGHT) - 1, page, ..Default::default() };
-            SetScrollInfo(w, 1, &bar, 1); // SB_VERT, SIF_RANGE | SIF_PAGE: shown only when the form is taller
+            // SIF_RANGE | SIF_PAGE: a bar shows only when the form is larger than the window that way. Each is set
+            // twice, as a bar that shows makes the window's inside smaller the other way.
+            for bar in [0, 1, 0, 1] {
+                SCROLLED[bar].store(0, Ordering::Relaxed);
+                let client = rect(w, GetClientRect);
+                let page = [client.right, client.bottom][bar] as u32;
+                let info = ScrollInfo { size: 28, mask: 3, max: scale(SIZE[bar]) - 1, page, ..Default::default() };
+                SetScrollInfo(w, bar as i32, &info, 1);
+            }
         }
-        WM_VSCROLL => {
-            let (now, page) = (SCROLLED.load(Ordering::Relaxed), rect(w, GetClientRect).bottom);
+        WM_HSCROLL | WM_VSCROLL => {
+            let (bar, client) = ((m == WM_VSCROLL) as usize, rect(w, GetClientRect));
+            let (now, page) = (SCROLLED[bar].load(Ordering::Relaxed), [client.right, client.bottom][bar]);
             let to = match wp & 0xFFFF {
                 0 => now - scale(24),
                 1 => now + scale(24),
@@ -373,9 +391,11 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
                 7 => i32::MAX,
                 _ => now,
             };
-            scroll(w, to);
+            scroll(w, bar, to);
         }
-        WM_MOUSEWHEEL => scroll(w, SCROLLED.load(Ordering::Relaxed) - ((wp >> 16) as i16 as i32) * scale(48) / 120),
+        WM_MOUSEWHEEL => {
+            scroll(w, 1, SCROLLED[1].load(Ordering::Relaxed) - ((wp >> 16) as i16 as i32) * scale(48) / 120)
+        }
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_ACTIVATE => {
             if wp & 0xFFFF != 0 {
