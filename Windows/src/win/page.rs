@@ -396,14 +396,12 @@ fn decorate(sheet: &Sheet, brand: Option<&Brand>, logo: Option<&[u8]>, page: usi
 
 /// The logo 26 pt high (at most 220 pt wide), 30 pt from the top; false when it can't be read.
 fn draw_logo(sheet: &Sheet, bytes: &[u8]) -> bool {
-    net::with_image(bytes, |image| unsafe {
-        let (mut w, mut h, mut graphics) = (0u32, 0u32, null_mut());
-        GdipGetImageWidth(image, &mut w);
-        GdipGetImageHeight(image, &mut h);
-        let width = (w as f32 * 26.0 / h.max(1) as f32).min(220.0);
-        let height = width * h as f32 / w.max(1) as f32;
+    net::with_image(bytes, |image, w, h| unsafe {
+        let width = (w as f32 * 26.0 / h as f32).min(220.0);
+        let height = width * h as f32 / w as f32;
         let (x, y) = sheet.at(SIDE as f32, 30.0);
         let (r, b) = sheet.at(SIDE as f32 + width, 30.0 + height);
+        let mut graphics = null_mut();
         GdipCreateFromHDC(sheet.dc, &mut graphics);
         GdipSetPageUnit(graphics, 2); // UnitPixel: a printer's default unit is 1/100 inch
         GdipDrawImageRectI(graphics, image, x, y, r - x, b - y);

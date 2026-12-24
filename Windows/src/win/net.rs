@@ -157,8 +157,9 @@ pub fn arrived((url, bytes): (String, Option<Vec<u8>>)) {
     }
 }
 
-/// A GDI+ image of PNG, JPEG, GIF or BMP bytes, given to `use_it` (the stream must outlive the image).
-pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
+/// A GDI+ image of PNG, JPEG, GIF or BMP bytes, given to `use_it` with its width and height, each at least 1
+/// (the stream must outlive the image).
+pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H, u32, u32) -> T) -> Option<T> {
     writer::brand::logo_size(bytes)?;
     // 0 not started, 1 starting, 2 ready: a second thread waits, as GDI+ refuses images before it has started.
     static GDIPLUS: AtomicU8 = AtomicU8::new(0);
@@ -182,7 +183,7 @@ pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
             GdipGetImageWidth(image, &mut w);
             GdipGetImageHeight(image, &mut h);
         }
-        let r = writer::brand::sane_size(w, h).then(|| use_it(image));
+        let r = writer::brand::sane_size(w, h).then(|| use_it(image, w, h));
         unsafe { GdipDisposeImage(image) };
         r
     });
@@ -192,13 +193,7 @@ pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
 
 /// A logo's pixels as 0xRRGGBBAA (premultiplied), scaled to at most 256 px as the macOS app reads them.
 pub fn pixels(bytes: &[u8]) -> Option<Vec<u32>> {
-    with_image(bytes, |image| unsafe {
-        let (mut w, mut h) = (0u32, 0u32);
-        GdipGetImageWidth(image, &mut w);
-        GdipGetImageHeight(image, &mut h);
-        if w == 0 || h == 0 {
-            return None;
-        }
+    with_image(bytes, |image, w, h| unsafe {
         let s = (256.0 / w.max(h) as f32).min(1.0);
         let (tw, th) = (((w as f32 * s) as u32).max(1), ((h as f32 * s) as u32).max(1));
         let mut thumb = null_mut();
