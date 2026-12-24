@@ -123,13 +123,13 @@ fn create(w: H) {
     let tab = WS_TABSTOP;
     heading(w, "General", (16, 12, 200, 20));
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
-    add(w, "BUTTON", "Open .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
+    add(w, "BUTTON", "O&pen .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
     add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 540, 20));
     // Alt and the underlined letter of a label go to its field (or the list), as in any Windows dialog.
     heading(w, "&Brands", (16, 110, 200, 20));
-    add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 400));
-    add(w, "BUTTON", "New Brand", tab, NEW, (16, 544, 190, 28));
+    add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 428));
+    add(w, "BUTTON", "N&ew Brand", tab, NEW, (16, 572, 190, 28));
     let labels = [
         "&Name",
         "&Website",
@@ -154,8 +154,11 @@ fn create(w: H) {
         if (2..5).contains(&n) {
             add(w, "STATIC", "", SS_NOTIFY, SWATCHES[n - 2], (448, y + 2, 20, 20));
         }
+        if n == 1 {
+            // Next in the Tab order after the website it reads.
+            add(w, "BUTTON", "Refresh Colo&urs from Website", tab, REFRESH, (460, 200, 240, 28));
+        }
     }
-    add(w, "BUTTON", "Refresh Colours from Website", tab, REFRESH, (460, 200, 240, 28));
     label("Foote&r", 428);
     for (n, align) in [0, ES_CENTER, ES_RIGHT].iter().enumerate() {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
@@ -164,10 +167,13 @@ fn create(w: H) {
         add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 122, 428, 116, 84));
     }
     add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 360, 20));
-    add(w, "BUTTON", "Active (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 360, 22));
-    add(w, "BUTTON", "Delete Brand", tab, DELETE, (340, 572, 120, 28));
-    add(w, "BUTTON", "Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
+    add(w, "BUTTON", "Ac&tive (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 360, 22));
+    add(w, "BUTTON", "&Delete Brand", tab, DELETE, (340, 572, 120, 28));
+    add(w, "BUTTON", "&Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
     add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 480, 34));
+    for line in [HAVEN, ERROR] {
+        app::live_region(item(line), true);
+    }
     fill_list(None);
     show_form();
     // Keys go to a control from the start: the list, where a brand is chosen.
@@ -218,6 +224,22 @@ fn selected() -> Option<Brand> {
     app().store.borrow().all.iter().find(|b| key(&b.id) == key_of_entry).cloned()
 }
 
+/// Switches a control on or off. One with the focus first hands it to the brand list, or the keys would go nowhere.
+fn enable(id: u16, on: bool) {
+    let c = item(id);
+    unsafe {
+        if !on && GetFocus() == c {
+            SetFocus(item(LIST));
+        }
+        EnableWindow(c, on as i32);
+    }
+}
+
+/// The error line, which screen readers read out when it changes.
+fn error(text: &str) {
+    app::announce(item(ERROR), text);
+}
+
 /// The selected brand in the form, or an empty form that can't be used.
 fn show_form() {
     let brand = selected();
@@ -230,10 +252,10 @@ fn show_form() {
     }
     send(item(ACTIVE), BM_SETCHECK, (on && !b.inactive) as usize, 0);
     for id in FIELDS.iter().chain(&[ACTIVE, DELETE, SAVE]) {
-        unsafe { EnableWindow(item(*id), on as i32) };
+        enable(*id, on);
     }
     update_refresh();
-    set_text(item(ERROR), if on { "" } else { HINT });
+    error(if on { "" } else { HINT });
 }
 
 /// The form as a brand (the selected one's id).
@@ -258,7 +280,7 @@ fn store(brand: Brand) {
     fill_list(Some(&id));
     show_form();
     if let Err(e) = result {
-        set_text(item(ERROR), &format!("The brands could not be saved: {e}"));
+        error(&format!("The brands could not be saved: {e}"));
     }
 }
 
@@ -274,14 +296,14 @@ fn website() -> Option<String> {
 
 fn update_refresh() {
     let busy = text_of(item(REFRESH)).starts_with("Refreshing");
-    unsafe { EnableWindow(item(REFRESH), (!busy && selected().is_some() && website().is_some()) as i32) };
+    enable(REFRESH, !busy && selected().is_some() && website().is_some());
 }
 
 fn command(id: u16, code: u32) {
     match id {
         ASSOCIATE => {
             if !file::associate() {
-                set_text(item(ERROR), "Windows did not accept the file association.");
+                error("Windows did not accept the file association.");
             }
         }
         LIST if code == LBN_SELCHANGE => show_form(),
@@ -308,17 +330,17 @@ fn command(id: u16, code: u32) {
                 fill_list(None);
                 show_form();
                 if let Err(e) = result {
-                    set_text(item(ERROR), &format!("The brands could not be saved: {e}"));
+                    error(&format!("The brands could not be saved: {e}"));
                 }
             }
         }
         REFRESH => {
             let Some(url) = website() else { return };
             if !net::allowed(&url) {
-                return set_text(item(ERROR), "Writer reads websites over https only.");
+                return error("Writer reads websites over https only.");
             }
             set_text(item(REFRESH), "Refreshing...");
-            set_text(item(ERROR), "");
+            error("");
             update_refresh();
             let window = WINDOW.load(Ordering::Relaxed) as usize;
             net::thread(move || {
@@ -373,21 +395,24 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             if wp & 0xFFFF != 0 {
                 app::reload_brands();
             }
-            return DefWindowProcW(w, m, wp, lp);
+            if !keep_focus(w, wp) {
+                return DefWindowProcW(w, m, wp, lp);
+            }
         }
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(lp as H) as u16;
             let dc = wp as H;
-            SetBkMode(dc, 1);
+            let brush = label_colours(dc);
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
                 return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
             }
-            if id == ERROR && text_of(lp as H) != HINT {
+            // Errors in red, but not in a contrast theme (whose window is not white): its colours are the user's.
+            if id == ERROR && text_of(lp as H) != HINT && GetSysColor(COLOR_WINDOW) == 0xFF_FFFF {
                 SetTextColor(dc, 0x0000C0);
             }
-            return GetSysColorBrush(COLOR_WINDOW) as isize;
+            return brush;
         }
-        WM_CTLCOLORBTN => return GetSysColorBrush(COLOR_WINDOW) as isize,
+        WM_CTLCOLORBTN => return label_colours(wp as H),
         WM_COLOURS => {
             let found = *alloc::boxed::Box::from_raw(lp as *mut Colours);
             match found {
@@ -396,16 +421,19 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
                         set_text(item(FIELDS[2 + n]), value);
                     }
                 }
-                Err(e) => set_text(item(ERROR), &e),
+                Err(e) => error(&e),
             }
             set_text(item(REFRESH), "Refresh Colours from Website");
             update_refresh();
         }
         WM_STATUS => {
             let status = *alloc::boxed::Box::from_raw(lp as *mut String);
-            set_text(item(HAVEN), &status);
+            app::announce(item(HAVEN), &status);
         }
         WM_DESTROY => {
+            for line in [HAVEN, ERROR] {
+                app::live_region(item(line), false);
+            }
             WINDOW.store(null_mut(), Ordering::Relaxed);
             net::discard::<Colours>(w, WM_COLOURS);
             net::discard::<String>(w, WM_STATUS);

@@ -3,7 +3,7 @@
 //! back. Writer holds no model credentials and calls no provider. Nothing changes until the user picks Replace,
 //! which is one undoable edit. Without Haven, Writer works as before and says why it can't revise.
 
-use super::app::{app, editor_text, scale, VERSION};
+use super::app::{announce, app, editor_text, live_region, scale, VERSION};
 use super::{file, net, sys::*};
 use alloc::{
     boxed::Box,
@@ -97,8 +97,7 @@ fn create(w: H) {
     let what = if whole { "the whole document" } else { "the selected text" };
     add("STATIC", &format!("&What should change in {what}?"), 0, 0);
     add("EDIT", "", ES_AUTOHSCROLL | WS_TABSTOP, INSTRUCTION);
-    add("BUTTON", "Revise", BS_DEFPUSHBUTTON | WS_TABSTOP, REVISE);
-    add("BUTTON", "Close", WS_TABSTOP, STOP);
+    add("BUTTON", "&Revise", BS_DEFPUSHBUTTON | WS_TABSTOP, REVISE);
     add(
         "STATIC",
         "Runs on Slyy Haven with the model your company set up. Nothing changes until you choose Replace.",
@@ -108,8 +107,11 @@ fn create(w: H) {
     // A label of no size names the box for screen readers; without it, it takes the changing status line's text.
     add("STATIC", "Revision", 0, 0);
     add("EDIT", "", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, RESULT);
-    add("BUTTON", "Replace", WS_TABSTOP, REPLACE);
+    add("BUTTON", "Re&place", WS_TABSTOP, REPLACE);
+    // Last in the Tab order, as it is last on screen.
+    add("BUTTON", "Close", WS_TABSTOP, STOP);
     send(item(RESULT), EM_SETLIMITTEXT, 0, 0); // the whole revision, past an edit's usual 32K characters
+    live_region(item(STATUS), true);
     unsafe {
         EnableWindow(item(REPLACE), 0);
         SetFocus(item(INSTRUCTION));
@@ -132,13 +134,16 @@ fn layout(w: H) {
 }
 
 fn show_status(text: &str) {
-    set_text(item(STATUS), text);
+    announce(item(STATUS), text);
 }
 
 fn start() {
     let Some(j) = job() else { return };
+    if j.busy {
+        return; // Enter again while Haven works: the status line already says what is happening
+    }
     let instruction = text_of(item(INSTRUCTION));
-    if j.busy || instruction.trim().is_empty() {
+    if instruction.trim().is_empty() {
         return show_status("Type what should change, for example: Make it shorter and friendlier.");
     }
     // Haven gets the text as it is now, never what was deleted after this window opened.
@@ -153,6 +158,10 @@ fn start() {
     set_text(item(RESULT), "");
     set_text(item(STOP), "Stop");
     unsafe {
+        // The keys go to Stop rather than to a button that is about to be switched off.
+        if [item(REVISE), item(REPLACE)].contains(&GetFocus()) {
+            SetFocus(item(STOP));
+        }
         EnableWindow(item(REPLACE), 0);
         EnableWindow(item(REVISE), 0);
     }
@@ -204,6 +213,10 @@ fn finished(usable: bool) {
     unsafe {
         EnableWindow(item(REPLACE), usable as i32);
         EnableWindow(item(REVISE), 1);
+        // From Stop, where the keys went when the revision began, to the revision: Tab goes on to Replace.
+        if usable && GetFocus() == item(STOP) {
+            SetFocus(item(RESULT));
+        }
     }
 }
 
@@ -236,9 +249,21 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
             },
             _ => {}
         },
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return GetSysColorBrush(COLOR_WINDOW) as isize,
+        WM_ACTIVATE => {
+            if !keep_focus(w, wp) {
+                return DefWindowProcW(w, m, wp, lp);
+            }
+        }
+        WM_GETMINMAXINFO => {
+            let info = lp as *mut [i32; 10];
+            (*info)[6] = scale(440);
+            (*info)[7] = scale(320);
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H),
         WM_UPDATE => update(*Box::from_raw(lp as *mut Update)),
         WM_DESTROY => {
+            live_region(item(STATUS), false);
+            DeleteObject(send(item(STATUS), WM_GETFONT, 0, 0) as H); // made for this window in create()
             WINDOW.store(null_mut(), Ordering::Relaxed);
             net::discard::<Update>(w, WM_UPDATE);
             let j = JOB.swap(null_mut(), Ordering::Relaxed);
