@@ -269,11 +269,12 @@ pub fn export() {
     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) };
 }
 
+/// The logo as the preview shows it: never downloaded here, which would hold the window up to a minute.
 fn logo_bytes(url: &str) -> Option<Vec<u8>> {
     if url.to_ascii_lowercase().starts_with("data:") {
         data_url(url)
     } else {
-        net::fetch(url, 8 << 20)
+        net::picture(url)
     }
 }
 
