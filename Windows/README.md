@@ -1,7 +1,7 @@
 # Slyy Writer for Windows
 
 A native Win32 build of Slyy Writer: the same Markdown editor, branded preview and PDF export as the macOS app, in
-one executable of about 230 KB with nothing else to install.
+one executable of about 240 KB with nothing else to install.
 
 ## Build
 
@@ -15,6 +15,15 @@ cargo test
 
 The program is `target\release\Writer.exe`. For the brand fonts (Hanken Grotesk, Martian Mono), copy
 `..\App\Resources\Fonts` next to it as `Fonts`; without them the page uses Segoe UI and Consolas.
+
+## Package
+
+```n.\package.ps1
+```n
+builds `target\package\SlyyWriter-<version>-windows-x64.zip` with Writer.exe, the fonts and their licences (SIL Open
+Font License 1.1), the MIT licence and the read-me for users (`package\README.txt`), and `SHA256SUMS.txt` beside it.
+The same Writer.exe gives the same zip. `.github/workflows/windows.yml` runs rustfmt, clippy, the tests and the package,
+and fails when Writer.exe grows past 250 KB.
 
 ## Layout
 
