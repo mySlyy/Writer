@@ -142,11 +142,8 @@ pub fn run() -> u32 {
         return 1;
     }
     // The designed size, but no bigger than the screen it opens on, and all of the window on that screen.
-    let (mut r, mut screen) = (Rect::default(), MonitorInfo { size: 40, ..Default::default() });
-    unsafe {
-        GetWindowRect(window, &mut r);
-        GetMonitorInfoW(MonitorFromWindow(window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
-    }
+    let (r, mut screen) = (rect(window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
+    unsafe { GetMonitorInfoW(MonitorFromWindow(window, 2), &mut screen) }; // MONITOR_DEFAULTTONEAREST
     let work = screen.work;
     let (sx, sy) = (scale(1100).min(work.right - work.left), scale(720).min(work.bottom - work.top));
     let (x, y) = (r.left.min(work.right - sx).max(work.left), r.top.min(work.bottom - sy).max(work.top));
@@ -405,8 +402,7 @@ pub fn ui_font(dpi: u32, weight: i32) -> H {
 /// Lays out the toolbar, the editor, the splitter and the preview.
 fn layout() {
     let a = app();
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(a.window.get(), &mut rc) };
+    let rc = rect(a.window.get(), GetClientRect);
     let (width, height, bar, gap) = (rc.right, rc.bottom, scale(40), scale(6));
     let has_brands = a.store.borrow().usable().next().is_some();
     for w in [a.label.get(), a.brands.get(), a.apply.get()] {
@@ -415,8 +411,7 @@ fn layout() {
     let place = |w: H, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(w, x, y, cx, cy, 1) };
     // On the bar's middle line. A drop-down list is as tall as its font makes it; its label and the box beside it
     // take its height, so their text lines up with the brand's name.
-    let mut list = Rect::default();
-    unsafe { GetWindowRect(a.brands.get(), &mut list) };
+    let list = rect(a.brands.get(), GetWindowRect);
     let (cy, mid) = (list.bottom - list.top, bar / 2);
     place(a.label.get(), scale(10), mid - cy / 2, scale(44), cy);
     place(a.brands.get(), scale(56), mid - cy / 2, scale(200), scale(300));
@@ -434,17 +429,15 @@ fn layout() {
 }
 
 fn inset(w: H, x: i32, y: i32) {
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(w, &mut rc) };
+    let rc = rect(w, GetClientRect);
     let r = Rect { left: x, top: y, right: (rc.right - x).max(x + 1), bottom: rc.bottom - y / 2 };
     send(w, EM_SETRECT, 0, &r as *const Rect as isize);
 }
 
 /// The splitter's left edge, from the editor's width.
 fn splitter() -> (i32, i32) {
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(app().editor.get(), &mut rc) };
-    (rc.right, rc.right + scale(6))
+    let right = rect(app().editor.get(), GetClientRect).right;
+    (right, right + scale(6))
 }
 
 fn on_splitter(lp: isize) -> bool {
@@ -778,16 +771,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         WM_PAINT => {
             let mut ps = [0u8; 72];
             let dc = BeginPaint(w, &mut ps);
-            let mut rc = Rect::default();
-            GetClientRect(w, &mut rc);
-            let (from, to) = splitter();
+            let (rc, (from, to)) = (rect(w, GetClientRect), splitter());
             let line = Rect { left: 0, top: scale(40), right: rc.right, bottom: scale(40) + 1 };
+            let bar = Rect { left: from, top: scale(40), right: to, bottom: rc.bottom };
             FillRect(dc, &line, GetSysColorBrush(COLOR_BTNFACE));
-            FillRect(
-                dc,
-                &Rect { left: from, top: scale(40), right: to, bottom: rc.bottom },
-                GetSysColorBrush(COLOR_BTNFACE),
-            );
+            FillRect(dc, &bar, GetSysColorBrush(COLOR_BTNFACE));
             EndPaint(w, &ps);
         }
         WM_SETCURSOR if wp as H == w => {
@@ -805,10 +793,8 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             SetCapture(w);
         }
         WM_MOUSEMOVE if a.dragging.get() => {
-            let mut rc = Rect::default();
-            GetClientRect(w, &mut rc);
-            let x = (lp & 0xFFFF) as i16 as f32;
-            a.ratio.set((x / (rc.right - scale(6)).max(1) as f32).clamp(0.05, 0.95));
+            let (x, width) = ((lp & 0xFFFF) as i16 as f32, rect(w, GetClientRect).right);
+            a.ratio.set((x / (width - scale(6)).max(1) as f32).clamp(0.05, 0.95));
             layout();
         }
         WM_LBUTTONUP if a.dragging.get() => {
@@ -833,8 +819,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         WM_CONTEXTMENU if wp as H == a.editor.get() || wp as H == a.preview.get() => {
             let (mut x, mut y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16 & 0xFFFF) as i16 as i32);
             if lp == -1 {
-                let mut r = Rect::default();
-                GetWindowRect(wp as H, &mut r);
+                let r = rect(wp as H, GetWindowRect);
                 (x, y) = (r.left + scale(20), r.top + scale(20));
             }
             SetFocus(wp as H);

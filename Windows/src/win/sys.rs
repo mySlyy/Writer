@@ -647,6 +647,13 @@ pub fn control(parent: H, class: &str, text: &str, style: u32, id: u16, at: (i32
     c
 }
 
+/// A window's rectangle as `get` gives it: GetClientRect (from 0, 0) or GetWindowRect (on the screen).
+pub fn rect(w: H, get: unsafe extern "system" fn(H, *mut Rect) -> i32) -> Rect {
+    let mut r = Rect::default();
+    unsafe { get(w, &mut r) };
+    r
+}
+
 /// A colour as Windows takes it (COLORREF): red in the low byte.
 pub fn colorref((r, g, b): (u8, u8, u8)) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16

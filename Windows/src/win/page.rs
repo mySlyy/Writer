@@ -46,9 +46,7 @@ fn picture_bytes(src: &str, left: usize) -> Option<Vec<u8>> {
 
 /// The preview's text width in twips at the window's DPI.
 fn preview_width() -> i32 {
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(app().preview.get(), &mut rc) };
-    let px = (rc.right - 2 * scale(36) - scale(4)).max(scale(120));
+    let px = (rect(app().preview.get(), GetClientRect).right - 2 * scale(36) - scale(4)).max(scale(120));
     px * 1440 / dpi()
 }
 

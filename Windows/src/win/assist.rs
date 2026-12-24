@@ -73,8 +73,7 @@ pub fn show() {
     let style = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME;
     unsafe {
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, GetDpiForWindow(app().window.get()));
-        let mut main = Rect::default();
-        GetWindowRect(app().window.get(), &mut main);
+        let main = rect(app().window.get(), GetWindowRect);
         let at = (main.left + scale(60), main.top + scale(60), r.right - r.left, r.bottom - r.top);
         let w = new_window(0, CLASS, "Revise with Haven", style, at, app().window.get(), null_mut());
         ShowWindow(w, 1);
@@ -117,8 +116,7 @@ fn create(w: H) {
 }
 
 fn layout(w: H) {
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(w, &mut rc) };
+    let rc = rect(w, GetClientRect);
     let (width, height, pad) = (rc.right, rc.bottom, scale(12));
     let place = |id: u16, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(item(id), x, y, cx, cy, 1) };
     place(0, pad, pad, width - 2 * pad, scale(20));

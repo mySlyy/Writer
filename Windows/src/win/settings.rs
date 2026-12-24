@@ -46,8 +46,7 @@ pub fn show() {
         let (main_window, dpi) = (app().window.get(), GetDpiForWindow(app().window.get()));
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         // On the screen beside the main window; when it is too short, as tall as it is, and the form scrolls.
-        let (mut main, mut screen) = (Rect::default(), MonitorInfo { size: 40, ..Default::default() });
-        GetWindowRect(main_window, &mut main);
+        let (main, mut screen) = (rect(main_window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
         GetMonitorInfoW(MonitorFromWindow(main_window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
         let work = screen.work;
         let height = (r.bottom - r.top).min(work.bottom - work.top);
@@ -77,12 +76,8 @@ pub fn reveal(w: H) {
     if w != WINDOW.load(Ordering::Relaxed) || focus.is_null() {
         return;
     }
-    let (mut client, mut f, mut origin) = (Rect::default(), Rect::default(), [0, 0]);
-    unsafe {
-        GetClientRect(w, &mut client);
-        GetWindowRect(focus, &mut f);
-        ScreenToClient(w, &mut origin);
-    }
+    let (client, f, mut origin) = (rect(w, GetClientRect), rect(focus, GetWindowRect), [0, 0]);
+    unsafe { ScreenToClient(w, &mut origin) };
     let (top, bottom, now) = (f.top + origin[1], f.bottom + origin[1], SCROLLED.load(Ordering::Relaxed));
     if top < 0 {
         scroll(w, now + top - scale(8));
@@ -363,21 +358,18 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
     match m {
         WM_CREATE => {
             create(w);
-            let mut rc = Rect::default();
-            GetClientRect(w, &mut rc);
             SCROLLED.store(0, Ordering::Relaxed);
-            let bar =
-                ScrollInfo { size: 28, mask: 3, max: scale(HEIGHT) - 1, page: rc.bottom as u32, ..Default::default() };
+            let page = rect(w, GetClientRect).bottom as u32;
+            let bar = ScrollInfo { size: 28, mask: 3, max: scale(HEIGHT) - 1, page, ..Default::default() };
             SetScrollInfo(w, 1, &bar, 1); // SB_VERT, SIF_RANGE | SIF_PAGE: shown only when the form is taller
         }
         WM_VSCROLL => {
-            let (now, mut rc) = (SCROLLED.load(Ordering::Relaxed), Rect::default());
-            GetClientRect(w, &mut rc);
+            let (now, page) = (SCROLLED.load(Ordering::Relaxed), rect(w, GetClientRect).bottom);
             let to = match wp & 0xFFFF {
                 0 => now - scale(24),
                 1 => now + scale(24),
-                2 => now - rc.bottom,
-                3 => now + rc.bottom,
+                2 => now - page,
+                3 => now + page,
                 4 | 5 => (wp >> 16) as i32,
                 6 => 0,
                 7 => i32::MAX,
