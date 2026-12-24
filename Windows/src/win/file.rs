@@ -1,7 +1,7 @@
 //! Files: open and save without data loss (the encoding and line ends kept, writes atomic, changes on disk noticed),
 //! recovery of unsaved text after a crash or shutdown, the app's folders, its settings and the .md association.
 
-use super::app::{app, editor_text, markdown, set_editor_text, update_title};
+use super::app::{app, editor_text, markdown, markdown_of, set_editor_text, update_title};
 use super::sys::*;
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -422,7 +422,7 @@ pub fn emergency() {
     if editor.is_null() || ONCE.swap(true, Ordering::Relaxed) || !TOUCHED.load(Ordering::Relaxed) {
         return;
     }
-    let text = String::from_utf16_lossy(&editor_text()).replace('\r', "\n");
+    let text = markdown();
     // The file, unless the panic came while it was being changed.
     let path = app().path.try_borrow().map(|p| p.clone()).unwrap_or_default();
     let _ = write_atomic(&recovery_file(&own_id()), &record(&path, &text));
@@ -573,5 +573,5 @@ pub fn associate() -> bool {
 /// The document as Haven's revision replaces part of it: `text` for UTF-16 offsets `range` of the editor.
 pub fn editor_slice(from: usize, to: usize) -> String {
     let text = editor_text();
-    String::from_utf16_lossy(&text[from.min(text.len())..to.min(text.len())]).replace('\r', "\n")
+    markdown_of(&text[from.min(text.len())..to.min(text.len())])
 }

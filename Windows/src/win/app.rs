@@ -510,8 +510,12 @@ pub fn editor_text() -> Vec<u16> {
 
 /// The document's Markdown, lines ending in \n.
 pub fn markdown() -> String {
-    let text = editor_text();
-    String::from_utf16_lossy(&text).replace('\r', "\n")
+    markdown_of(&editor_text())
+}
+
+/// The editor's text as Markdown: paragraph ends and line breaks (U+000B, from Shift+Enter) as \n.
+pub fn markdown_of(units: &[u16]) -> String {
+    String::from_utf16_lossy(units).replace(['\r', '\u{b}'], "\n")
 }
 
 /// Replaces the editor's text, as plain text (a file starting with "{\rtf" stays text), without undo.
