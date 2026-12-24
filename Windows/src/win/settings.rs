@@ -393,18 +393,13 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             if FIELDS.contains(&id) {
                 return DefWindowProcW(w, m, wp, lp);
             }
-            let dc = wp as H;
-            let brush = label_colours(dc);
+            let brush = label_colours(wp as H, id == ERROR && text_of(lp as H) != HINT);
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
                 return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
             }
-            // Errors in red, but not in a contrast theme (whose window is not white): its colours are the user's.
-            if id == ERROR && text_of(lp as H) != HINT && GetSysColor(COLOR_WINDOW) == 0xFF_FFFF {
-                SetTextColor(dc, 0x0000C0);
-            }
             return brush;
         }
-        WM_CTLCOLORBTN => return label_colours(wp as H),
+        WM_CTLCOLORBTN => return label_colours(wp as H, false),
         WM_COLOURS => {
             match *alloc::boxed::Box::from_raw(lp as *mut Colours) {
                 Ok(c) => {

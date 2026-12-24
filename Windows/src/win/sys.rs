@@ -691,10 +691,12 @@ pub fn colorref((r, g, b): (u8, u8, u8)) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
 
-/// WM_CTLCOLORSTATIC and WM_CTLCOLORBTN: a label in the window's own colours, which a contrast theme changes.
-pub fn label_colours(dc: H) -> isize {
+/// WM_CTLCOLORSTATIC and WM_CTLCOLORBTN: a label in the window's own colours, which a contrast theme changes. A line
+/// that reports a `problem` is red, but not in a contrast theme (its window is not white): its colours are the user's.
+pub fn label_colours(dc: H, problem: bool) -> isize {
     unsafe {
-        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+        let red = problem && GetSysColor(COLOR_WINDOW) == 0xFF_FFFF;
+        SetTextColor(dc, if red { 0x0000C0 } else { GetSysColor(COLOR_WINDOWTEXT) });
         SetBkColor(dc, GetSysColor(COLOR_WINDOW));
         GetSysColorBrush(COLOR_WINDOW) as isize
     }
