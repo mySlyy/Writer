@@ -115,6 +115,24 @@ fn haven_events() {
 }
 
 #[test]
+fn haven_versions_and_pipes() {
+    // Spec 003 S4: the same major is fine, any other is a protocol mismatch.
+    for ok in ["haven.v1", "haven.v1.1", "haven.v1.12"] {
+        assert!(haven::compatible(ok), "{ok}");
+    }
+    for bad in ["haven.v2", "haven.v10", "haven.v1.", "haven.v1.x", "haven.v1.1.1", ""] {
+        assert!(!haven::compatible(bad), "{bad}");
+    }
+    // HAVEN_SOCKET names a pipe on this computer, never a path that leaves the pipe namespace.
+    assert_eq!(haven::local_pipe("slyy-haven-test").as_deref(), Some(r"\\.\pipe\slyy-haven-test"));
+    assert_eq!(haven::local_pipe(r"\\.\pipe\slyy-haven-test").as_deref(), Some(r"\\.\pipe\slyy-haven-test"));
+    for bad in [r"\\.\pipe\..\UNC\host\pipe\x", "../UNC/host/pipe/x", r"\\host\pipe\x", "a\\b", "..", "", r"\\.\pipe\"]
+    {
+        assert_eq!(haven::local_pipe(bad), None, "{bad}");
+    }
+}
+
+#[test]
 fn revised_text() {
     assert_eq!(haven::revised("  # New  \n", "# Old\n"), "# New\n");
     assert_eq!(haven::revised("# New\n", "# Old"), "# New", "no line end when the original had none");
