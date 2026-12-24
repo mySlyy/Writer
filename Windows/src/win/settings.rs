@@ -1,7 +1,7 @@
 //! Settings, as on macOS: General (open .md files with Writer, Haven's status) and Brands (the list, New Brand, and
 //! the selected brand's form: kept with Save; Active, New and Delete take effect at once). Esc closes it.
 
-use super::app::{self, app, instance, scale};
+use super::app::{self, app, scale};
 use super::{assist, file, net, sys::*};
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
@@ -40,7 +40,6 @@ pub fn show() {
         unsafe { SetForegroundWindow(open) };
         return;
     }
-    let (class, title) = (wide(CLASS), wide("Settings"));
     let mut r = Rect { left: 0, top: 0, right: scale(720), bottom: scale(HEIGHT) };
     let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
@@ -58,20 +57,7 @@ pub fn show() {
         let width = r.right - r.left;
         let x = (main.left + scale(40)).min(work.right - width).max(work.left);
         let y = (main.top + scale(40)).min(work.bottom - height).max(work.top);
-        let w = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            style,
-            x,
-            y,
-            width,
-            height,
-            app().window.get(),
-            null_mut(),
-            instance(),
-            null_mut(),
-        );
+        let w = new_window(0, CLASS, "Settings", style, (x, y, width, height), main_window, null_mut());
         ShowWindow(w, 1);
     }
 }
@@ -111,22 +97,8 @@ fn item(id: u16) -> H {
 
 fn add(w: H, class: &str, text: &str, style: u32, id: u16, (x, y, cx, cy): (i32, i32, i32, i32)) -> H {
     let ex = if class == "EDIT" || class == "LISTBOX" { WS_EX_CLIENTEDGE } else { 0 };
-    let c = unsafe {
-        CreateWindowExW(
-            ex,
-            wide(class).as_ptr(),
-            wide(text).as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
-            scale(x),
-            scale(y),
-            scale(cx),
-            scale(cy),
-            w,
-            id as usize as H,
-            instance(),
-            null_mut(),
-        )
-    };
+    let at = (scale(x), scale(y), scale(cx), scale(cy));
+    let c = new_window(ex, class, text, WS_CHILD | WS_VISIBLE | style, at, w, id as usize as H);
     send(c, WM_SETFONT, ui_font(false) as usize, 0);
     c
 }
@@ -377,10 +349,7 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             let dc = wp as H;
             SetBkMode(dc, 1);
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
-                return swatch(
-                    n,
-                    rgb(&text_of(item(FIELDS[2 + n]))).map(|c| c.0 as u32 | (c.1 as u32) << 8 | (c.2 as u32) << 16),
-                );
+                return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
             }
             if id == ERROR && text_of(lp as H) != HINT {
                 SetTextColor(dc, 0x0000C0);

@@ -3,7 +3,7 @@
 //! back. Writer holds no model credentials and calls no provider. Nothing changes until the user picks Replace,
 //! which is one undoable edit. Without Haven, Writer works as before and says why it can't revise.
 
-use super::app::{app, editor_text, instance, scale, VERSION};
+use super::app::{app, editor_text, scale, VERSION};
 use super::{file, net, sys::*};
 use alloc::{
     boxed::Box,
@@ -75,22 +75,8 @@ pub fn show() {
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, GetDpiForWindow(app().window.get()));
         let mut main = Rect::default();
         GetWindowRect(app().window.get(), &mut main);
-        let (x, y) = (main.left + scale(60), main.top + scale(60));
-        let (class, title) = (wide(CLASS), wide("Revise with Haven"));
-        let w = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            style,
-            x,
-            y,
-            r.right - r.left,
-            r.bottom - r.top,
-            app().window.get(),
-            null_mut(),
-            instance(),
-            null_mut(),
-        );
+        let at = (main.left + scale(60), main.top + scale(60), r.right - r.left, r.bottom - r.top);
+        let w = new_window(0, CLASS, "Revise with Haven", style, at, app().window.get(), null_mut());
         ShowWindow(w, 1);
     }
 }
@@ -104,22 +90,7 @@ fn create(w: H) {
     let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, 0);
     let add = |class: &str, text: &str, style: u32, id: u16| {
         let ex = if class == "EDIT" { WS_EX_CLIENTEDGE } else { 0 };
-        let c = unsafe {
-            CreateWindowExW(
-                ex,
-                wide(class).as_ptr(),
-                wide(text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | style,
-                0,
-                0,
-                0,
-                0,
-                w,
-                id as usize as H,
-                instance(),
-                null_mut(),
-            )
-        };
+        let c = new_window(ex, class, text, WS_CHILD | WS_VISIBLE | style, (0, 0, 0, 0), w, id as usize as H);
         send(c, WM_SETFONT, font as usize, 0);
     };
     let whole = job().is_some_and(|j| j.range.min == 0 && j.range.max as usize == editor_text().len());

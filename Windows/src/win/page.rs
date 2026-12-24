@@ -170,8 +170,7 @@ impl Sheet {
 }
 
 fn colour_of(hex: &str) -> u32 {
-    let (r, g, b) = writer::brand::safe_colour(hex, (0, 0, 0));
-    r as u32 | (g as u32) << 8 | (b as u32) << 16
+    colorref(writer::brand::safe_colour(hex, (0, 0, 0)))
 }
 
 /// The PDF goes to Downloads, named as the document (an earlier export replaced), and opens at once.
@@ -201,23 +200,7 @@ pub fn export() {
     let brand = brand();
     let width = (A4.0 - 2 * SIDE) * 20;
     // The body is laid out by a RichEdit no one sees, from the same RTF as the preview without header and footer.
-    let body = unsafe {
-        let class = wide("RICHEDIT50W");
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            null(),
-            ES_MULTILINE,
-            0,
-            0,
-            800,
-            600,
-            a.window.get(),
-            null_mut(),
-            null_mut(),
-            null_mut(),
-        )
-    };
+    let body = new_window(0, "RICHEDIT50W", "", ES_MULTILINE, (0, 0, 800, 600), a.window.get(), null_mut());
     send(body, EM_EXLIMITTEXT, 0, 0x7FFF_FFFE);
     send(body, EM_SETEDITSTYLE, 0x20000, 0x20000);
     set_rtf(body, &page_rtf(brand.as_ref(), width, false));

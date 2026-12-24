@@ -132,29 +132,12 @@ pub fn run() -> u32 {
     }
     page::load_fonts();
     load_brands();
-    let class = wide("SlyyWriter");
-    register(&class, window_proc, 0x8); // CS_DBLCLKS: double-clicking the splitter splits 50/50
+    register(&wide("SlyyWriter"), window_proc, 0x8); // CS_DBLCLKS: double-clicking the splitter splits 50/50
     register(&wide(settings::CLASS), settings::settings_proc, 0);
     register(&wide(assist::CLASS), assist::assist_proc, 0);
     let style = WS_OVERLAPPEDWINDOW | 0x0200_0000; // WS_CLIPCHILDREN
-    let title = wide("Slyy Writer");
-    let (x, w) = (CW_USEDEFAULT, CW_USEDEFAULT);
-    let window = unsafe {
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            style,
-            x,
-            x,
-            w,
-            w,
-            null_mut(),
-            menu(),
-            instance(),
-            null_mut(),
-        )
-    };
+    let at = (CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT);
+    let window = new_window(0, "SlyyWriter", "Slyy Writer", style, at, null_mut(), menu());
     if window.is_null() {
         return 1;
     }
@@ -286,22 +269,8 @@ fn menu() -> H {
 }
 
 fn child(class: &str, text: &str, style: u32, id: u16) -> H {
-    let w = unsafe {
-        CreateWindowExW(
-            0,
-            wide(class).as_ptr(),
-            wide(text).as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
-            0,
-            0,
-            0,
-            0,
-            app().window.get(),
-            id as usize as H,
-            instance(),
-            null_mut(),
-        )
-    };
+    let w =
+        new_window(0, class, text, WS_CHILD | WS_VISIBLE | style, (0, 0, 0, 0), app().window.get(), id as usize as H);
     send(w, WM_SETFONT, app().font.get() as usize, 0);
     w
 }
@@ -565,8 +534,7 @@ fn mark_colours() -> (u32, u32, u32) {
     let (p, s) = (readable(primary, dark), readable(secondary, dark));
     let mix = |c: u8, b: u8| (b as f32 * 0.88 + c as f32 * 0.12) as u32;
     let tint = mix(p.0, bg.0) | mix(p.1, bg.1) << 8 | mix(p.2, bg.2) << 16;
-    let colour = |c: (u8, u8, u8)| c.0 as u32 | (c.1 as u32) << 8 | (c.2 as u32) << 16;
-    (colour(p), colour(s), tint)
+    (colorref(p), colorref(s), tint)
 }
 
 /// Colours the whole text again (marks span lines, as code fences do), outside undo, keeping selection and scroll.

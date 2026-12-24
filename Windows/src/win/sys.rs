@@ -618,6 +618,18 @@ pub unsafe fn from_ptr(p: *const u16) -> Vec<u16> {
     core::slice::from_raw_parts(p, lstrlenW(p) as usize).to_vec()
 }
 
+/// CreateWindowExW with Rust strings, at `(x, y, width, height)`; `id` is a control's ID or a window's menu.
+pub fn new_window(ex: u32, class: &str, text: &str, style: u32, at: (i32, i32, i32, i32), parent: H, id: H) -> H {
+    let (class, text, (x, y, cx, cy)) = (wide(class), wide(text), at);
+    let instance = unsafe { GetModuleHandleW(null()) };
+    unsafe { CreateWindowExW(ex, class.as_ptr(), text.as_ptr(), style, x, y, cx, cy, parent, id, instance, null_mut()) }
+}
+
+/// A colour as Windows takes it (COLORREF): red in the low byte.
+pub fn colorref((r, g, b): (u8, u8, u8)) -> u32 {
+    r as u32 | (g as u32) << 8 | (b as u32) << 16
+}
+
 pub fn send(w: H, m: u32, wp: usize, lp: isize) -> isize {
     unsafe { SendMessageW(w, m, wp, lp) }
 }
