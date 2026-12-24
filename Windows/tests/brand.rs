@@ -93,6 +93,21 @@ fn fallbacks() {
     assert_eq!(web::css_colours("color: #333; background: #fff", ""), None);
 }
 
+/// A page made to be slow to read takes no longer than its size: each of these took minutes when every "<", "logo"
+/// or "rgb(" was read to the end of the page again.
+#[test]
+fn hostile_pages_are_read_in_one_pass() {
+    let n = 1 << 18;
+    let pages = ["<".repeat(4 * n) + ">", "logo".repeat(n), "logo/".repeat(n), "rgb(".repeat(n) + ")"];
+    for page in &pages {
+        let start = std::time::Instant::now();
+        assert!(web::tags(page).is_empty());
+        assert_eq!(web::logo(page, SITE, page), None);
+        assert_eq!(web::css_colours(page, page), None);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{} took {:?}", &page[..5], start.elapsed());
+    }
+}
+
 #[test]
 fn urls() {
     assert_eq!(web::resolve("https://a.example/x/y.html", "../z.png").as_deref(), Some("https://a.example/z.png"));

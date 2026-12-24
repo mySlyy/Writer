@@ -79,10 +79,11 @@ pub fn tags(html: &str) -> Vec<Vec<(String, String)>> {
         rest = &rest[at + 1..];
         let name_len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
         let name = rest[..name_len].to_ascii_lowercase();
-        let Some(end) = rest.find('>') else { break };
+        // Only a wanted tag looks for its end, then reading goes on from there: every character is read once.
         if !matches!(name.as_str(), "img" | "link" | "meta" | "script") {
             continue;
         }
+        let Some(end) = rest.find('>') else { break };
         let mut attrs = Vec::from([(String::from("tag"), name)]);
         attrs.extend(attributes(&rest[name_len..end]));
         all.push(attrs);
@@ -151,9 +152,19 @@ pub fn logo(html: &str, base: &str, scripts: &str) -> Option<String> {
 fn script_logo(text: &str) -> Option<String> {
     let path = |c: u8| c.is_ascii_alphanumeric() || b"_/.%:-".contains(&c);
     let b = text.as_bytes();
+    // Each byte is read once: the path's start is carried from one "logo" to the next, and a "logo" inside the name
+    // after one that had no image ending has none either.
+    let (mut start, mut seen, mut tried) = (0, 0, 0);
     for (at, _) in text.match_indices("logo") {
-        let start = b[..at].iter().rposition(|c| !path(*c)).map_or(0, |i| i + 1);
+        if let Some(i) = b[seen..at].iter().rposition(|c| !path(*c)) {
+            start = seen + i + 1;
+        }
+        seen = at;
+        if at + 4 <= tried {
+            continue;
+        }
         let run = at + 4 + b[at + 4..].iter().take_while(|c| path(**c) && !b"/:".contains(c)).count();
+        tried = run;
         for end in (at + 4..=run).rev() {
             let word_after = b.get(end).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
             if !word_after && [".png", ".jpg", ".jpeg", ".webp", ".svg"].iter().any(|e| text[..end].ends_with(e)) {
@@ -205,11 +216,9 @@ pub fn ranked(text: &str) -> Vec<String> {
 
 /// "  1, 2  3 )": three numbers separated by spaces or commas, then ")".
 fn rgb_args(s: &str) -> Option<[u32; 3]> {
-    let end = s.find(')')?;
-    let inner = &s[..end];
-    if !inner.chars().all(|c| c.is_ascii_digit() || c == ',' || c.is_whitespace()) {
-        return None;
-    }
+    // Up to the first other character, which must be ")": not to the next ")" (read again for every "rgb(").
+    let end = s.find(|c: char| !(c.is_ascii_digit() || c == ',' || c.is_whitespace()))?;
+    let inner = s[end..].starts_with(')').then(|| &s[..end])?;
     let mut parts = inner.split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty());
     let mut v = [0u32; 3];
     for x in &mut v {
