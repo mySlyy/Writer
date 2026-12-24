@@ -188,7 +188,7 @@ fn message_loop() -> u32 {
             if unsafe { TranslateAcceleratorW(root, table, &msg) } != 0 {
                 continue;
             }
-        } else if !root.is_null() && unsafe { IsDialogMessageW(root, &msg) } != 0 {
+        } else if !root.is_null() && (tab_out(root, &msg) || unsafe { IsDialogMessageW(root, &msg) } != 0) {
             continue;
         }
         unsafe {
@@ -197,6 +197,20 @@ fn message_loop() -> u32 {
         }
     }
     msg.wp as u32
+}
+
+/// A multi-line box asks for every key, so IsDialogMessage leaves Tab to it and focus stays there. Tab and Shift+Tab
+/// move on from it as from any other control, as on macOS; Return and Ctrl+Tab stay with the box.
+fn tab_out(root: H, msg: &Msg) -> bool {
+    const DLGC_WANTALLKEYS: isize = 4;
+    let tab = msg.message == WM_KEYDOWN && msg.wp == 9 && unsafe { GetKeyState(0x11) } >= 0; // VK_TAB, VK_CONTROL
+    if !tab || send(msg.hwnd, WM_GETDLGCODE, msg.wp, msg as *const Msg as isize) & DLGC_WANTALLKEYS == 0 {
+        return false;
+    }
+    let next = unsafe { GetNextDlgTabItem(root, msg.hwnd, (GetKeyState(0x10) < 0) as i32) }; // VK_SHIFT
+    unsafe { SetFocus(next) };
+    send(next, EM_SETSEL, 0, -1);
+    true
 }
 
 /// Registers a window class with the app's icon (the system copies the name).

@@ -279,6 +279,8 @@ extern "system" {
     pub fn DispatchMessageW(m: *const Msg) -> isize;
     pub fn TranslateAcceleratorW(w: H, a: H, m: *const Msg) -> i32;
     pub fn IsDialogMessageW(w: H, m: *const Msg) -> i32;
+    pub fn GetNextDlgTabItem(dialog: H, control: H, previous: i32) -> H;
+    pub fn GetKeyState(key: i32) -> i16;
     pub fn CreateAcceleratorTableW(a: *const Accel, n: i32) -> H;
     pub fn PostQuitMessage(code: i32);
     pub fn PostMessageW(w: H, m: u32, wp: usize, lp: isize) -> i32;
@@ -471,6 +473,8 @@ pub const WM_GETMINMAXINFO: u32 = 0x0024;
 pub const WM_SETFONT: u32 = 0x0030;
 pub const WM_NOTIFY: u32 = 0x004E;
 pub const WM_CONTEXTMENU: u32 = 0x007B;
+pub const WM_GETDLGCODE: u32 = 0x0087;
+pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_CTLCOLORBTN: u32 = 0x0135;
