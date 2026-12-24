@@ -5,8 +5,8 @@ one executable of about 230 KB with nothing else to install.
 
 ## Build
 
-Needs Rust with the MSVC toolchain (tested with 1.99.0) and the Windows SDK from the Visual Studio Build Tools. From
-this folder:
+Needs rustup and the Windows SDK from the Visual Studio Build Tools. `rust-toolchain.toml` picks Rust 1.99.0 with the
+MSVC toolchain, which rustup installs on first use. From this folder:
 
 ```
 cargo build --release

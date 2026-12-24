@@ -1,0 +1,4 @@
+# The MSVC toolchain, pinned: the GNU one cannot link Writer, and the same compiler builds the same bytes.
+[toolchain]
+channel = "1.99.0-x86_64-pc-windows-msvc"
+components = ["rustfmt", "clippy"]
