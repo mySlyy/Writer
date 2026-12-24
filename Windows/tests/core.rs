@@ -201,3 +201,31 @@ fn rtf_page() {
     assert_eq!(asked, ["logo.png"]);
     assert!(doc.contains("\\pngblip"));
 }
+
+/// Pictures beside the document or on a drive. Never a server share or a device path: Windows would open those
+/// over SMB and send this user's credentials to whoever a document names.
+#[test]
+fn local_picture_paths() {
+    let dir = r"C:\Docs";
+    assert_eq!(rtf::picture_path("logo.png", dir).as_deref(), Some(r"C:\Docs\logo.png"));
+    assert_eq!(rtf::picture_path("img/my%20logo.png", dir).as_deref(), Some(r"C:\Docs\img\my logo.png"));
+    assert_eq!(rtf::picture_path("../shared/logo.png", dir).as_deref(), Some(r"C:\Docs\..\shared\logo.png"));
+    assert_eq!(rtf::picture_path("D:/Pictures/logo.png", dir).as_deref(), Some(r"D:\Pictures\logo.png"));
+    // A document opened from a share may show the pictures beside it.
+    assert_eq!(rtf::picture_path("a.png", r"\\nas\team").as_deref(), Some(r"\\nas\team\a.png"));
+    let refused = [
+        "//server/share/x:y.png",
+        r"\\server\share\logo.png",
+        "%5C%5Cserver/share/a.png",
+        r"\/server/share/a.png",
+        r"\\?\C:\x.png",
+        r"\\.\pipe\x",
+        "/root.png",
+        "C:logo.png",
+        "file://server/share/a.png",
+        "x:y.png",
+    ];
+    for src in refused {
+        assert_eq!(rtf::picture_path(src, dir), None, "{src}");
+    }
+}

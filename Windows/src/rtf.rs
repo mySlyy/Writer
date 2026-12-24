@@ -83,6 +83,18 @@ pub fn data_url(url: &str) -> Option<Vec<u8>> {
 }
 
 /// %XX escapes decoded (a file name in a Markdown link: "my%20logo.png").
+/// Where a picture's `src` is on disk: beside the document in `dir`, or a full drive path. None for a server share,
+/// a device path or anything else with a colon: opening \\server\share sends this user's Windows credentials to that
+/// server, so a document must not be able to name one.
+pub fn picture_path(src: &str, dir: &str) -> Option<String> {
+    let path = percent_decoded(src).replace('/', "\\");
+    let b = path.as_bytes();
+    if b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+        return Some(path);
+    }
+    (!path.starts_with('\\') && !path.contains(':')).then(|| format!("{dir}\\{path}"))
+}
+
 pub fn percent_decoded(s: &str) -> String {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::new(), 0);

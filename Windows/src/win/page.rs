@@ -46,9 +46,7 @@ fn picture(src: &str) -> Option<Picture> {
     }
     let path = app().path.borrow().clone();
     let dir = path.rsplit_once('\\').map(|d| d.0)?;
-    let relative = rtf::percent_decoded(src).replace('/', "\\");
-    let full = if relative.contains(':') { relative } else { format!("{dir}\\{relative}") };
-    Picture::new(file::read(&full).ok()?)
+    Picture::new(file::read(&rtf::picture_path(src, dir)?).ok()?)
 }
 
 /// The preview's text width in twips at the window's DPI.
