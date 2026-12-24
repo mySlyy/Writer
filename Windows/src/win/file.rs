@@ -47,9 +47,9 @@ pub fn read(path: &str) -> Result<Vec<u8>, u32> {
     let mut size = 0i64;
     let mut out = Vec::new();
     let mut result = Ok(());
-    if unsafe { GetFileSizeEx(h, &mut size) } == 0 || size > MAX_FILE {
-        result = Err(if size > MAX_FILE { 8 } else { unsafe { GetLastError() } });
-    // ERROR_NOT_ENOUGH_MEMORY
+    let sized = unsafe { GetFileSizeEx(h, &mut size) } != 0;
+    if !sized || !(0..=MAX_FILE).contains(&size) {
+        result = Err(if sized { 8 } else { unsafe { GetLastError() } }); // 8: ERROR_NOT_ENOUGH_MEMORY
     } else {
         out.resize(size as usize, 0);
         let mut done = 0u32;
