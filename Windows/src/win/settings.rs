@@ -24,6 +24,8 @@ const FIELDS: [u16; 11] = [110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120
 const SWATCHES: [u16; 3] = [130, 131, 132];
 const WM_COLOURS: u32 = WM_APP + 2;
 const WM_STATUS: u32 = WM_APP + 3;
+/// What Refresh Colours sends back: heading, link and text colours, or the error line.
+type Colours = Result<[String; 3], String>;
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 
@@ -300,7 +302,7 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_CTLCOLORBTN => return GetSysColorBrush(COLOR_WINDOW) as isize,
         WM_COLOURS => {
-            let found = *alloc::boxed::Box::from_raw(lp as *mut Result<[String; 3], String>);
+            let found = *alloc::boxed::Box::from_raw(lp as *mut Colours);
             match found {
                 Ok(c) => {
                     for (n, value) in c.iter().enumerate() {
@@ -318,6 +320,8 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_DESTROY => {
             WINDOW.store(null_mut(), Ordering::Relaxed);
+            net::discard::<Colours>(w, WM_COLOURS);
+            net::discard::<String>(w, WM_STATUS);
             for n in 0..3 {
                 swatch(n, None);
             }

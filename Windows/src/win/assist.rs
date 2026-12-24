@@ -44,6 +44,8 @@ struct Job {
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 static JOB: AtomicPtr<Job> = AtomicPtr::new(null_mut());
 
+/// The open window's job. The UI thread only, one borrow at a time: nothing called while one is in use asks for
+/// it again, and DestroyWindow, which frees it, is always the last use.
 fn job() -> Option<&'static mut Job> {
     unsafe { JOB.load(Ordering::Relaxed).as_mut() }
 }
@@ -262,6 +264,7 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
         WM_UPDATE => update(*Box::from_raw(lp as *mut Update)),
         WM_DESTROY => {
             WINDOW.store(null_mut(), Ordering::Relaxed);
+            net::discard::<Update>(w, WM_UPDATE);
             let j = JOB.swap(null_mut(), Ordering::Relaxed);
             if !j.is_null() {
                 let j = Box::from_raw(j);

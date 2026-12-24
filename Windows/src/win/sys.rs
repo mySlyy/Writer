@@ -242,6 +242,7 @@ extern "system" {
     ) -> H;
     pub fn DefWindowProcW(w: H, m: u32, wp: usize, lp: isize) -> isize;
     pub fn GetMessageW(m: *mut Msg, w: H, a: u32, b: u32) -> i32;
+    pub fn PeekMessageW(m: *mut Msg, w: H, a: u32, b: u32, remove: u32) -> i32;
     pub fn TranslateMessage(m: *const Msg) -> i32;
     pub fn DispatchMessageW(m: *const Msg) -> isize;
     pub fn TranslateAcceleratorW(w: H, a: H, m: *const Msg) -> i32;
@@ -505,6 +506,7 @@ pub const EM_REDO: u32 = 0x454;
 pub const EM_SETTEXTEX: u32 = 0x461;
 pub const EM_GETTEXTEX: u32 = 0x45E;
 pub const EM_GETTEXTLENGTHEX: u32 = 0x45F;
+pub const PM_REMOVE: u32 = 1;
 pub const EM_GETSCROLLPOS: u32 = 0x4DD;
 pub const EM_SETSCROLLPOS: u32 = 0x4DE;
 pub const EM_SETEDITSTYLE: u32 = 0x4CC;

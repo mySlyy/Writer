@@ -30,6 +30,14 @@ pub fn post<T>(window: usize, message: u32, value: T) {
     }
 }
 
+/// For WM_DESTROY: frees what `post` sent that the window will never handle (DestroyWindow drops those messages).
+pub fn discard<T>(window: H, message: u32) {
+    let mut m = unsafe { core::mem::zeroed::<Msg>() };
+    while unsafe { PeekMessageW(&mut m, window, message, message, PM_REMOVE) } != 0 {
+        drop(unsafe { Box::from_raw(m.lp as *mut T) });
+    }
+}
+
 fn scheme(url: &str, scheme: &str) -> bool {
     url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme))
 }
