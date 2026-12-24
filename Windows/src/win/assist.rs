@@ -101,11 +101,7 @@ fn item(id: u16) -> H {
 
 fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
-    let mut lf = [0u8; 92];
-    let font = unsafe {
-        SystemParametersInfoForDpi(0x1F, 92, lf.as_mut_ptr().cast(), 0, GetDpiForWindow(w));
-        CreateFontIndirectW(&lf)
-    };
+    let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, 0);
     let add = |class: &str, text: &str, style: u32, id: u16| {
         let ex = if class == "EDIT" { WS_EX_CLIENTEDGE } else { 0 };
         let c = unsafe {

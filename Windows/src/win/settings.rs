@@ -84,33 +84,34 @@ fn add(w: H, class: &str, text: &str, style: u32, id: u16, (x, y, cx, cy): (i32,
             null_mut(),
         )
     };
-    send(c, WM_SETFONT, ui_font() as usize, 0);
+    send(c, WM_SETFONT, ui_font(false) as usize, 0);
     c
 }
 
-fn ui_font() -> H {
-    static FONT: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
-    let mut f = FONT.load(Ordering::Relaxed);
-    if f.is_null() {
-        let mut lf = [0u8; 92];
-        unsafe {
-            SystemParametersInfoForDpi(0x1F, 92, lf.as_mut_ptr().cast(), 0, GetDpiForWindow(app().window.get()));
-            f = CreateFontIndirectW(&lf);
-        }
-        FONT.store(f, Ordering::Relaxed);
+/// The settings' font (semibold for the section headings), made once at the main window's DPI.
+fn ui_font(heading: bool) -> H {
+    static FONTS: [AtomicPtr<core::ffi::c_void>; 2] = [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())];
+    let slot = &FONTS[heading as usize];
+    if slot.load(Ordering::Relaxed).is_null() {
+        let dpi = unsafe { GetDpiForWindow(app().window.get()) };
+        slot.store(app::ui_font(dpi, if heading { 600 } else { 0 }), Ordering::Relaxed);
     }
-    f
+    slot.load(Ordering::Relaxed)
+}
+
+fn heading(w: H, text: &str, rect: (i32, i32, i32, i32)) {
+    send(add(w, "STATIC", text, 0, 0, rect), WM_SETFONT, ui_font(true) as usize, 0);
 }
 
 fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
     let tab = WS_TABSTOP;
-    add(w, "STATIC", "General", 0, 0, (16, 12, 200, 20));
+    heading(w, "General", (16, 12, 200, 20));
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
     add(w, "BUTTON", "Open .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
     add(w, "STATIC", "Checking...", 0, HAVEN, (160, 76, 540, 20));
-    add(w, "STATIC", "Brands", 0, 0, (16, 110, 200, 20));
+    heading(w, "Brands", (16, 110, 200, 20));
     add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 400));
     add(w, "BUTTON", "New Brand", tab, NEW, (16, 544, 190, 28));
     let labels =
