@@ -96,11 +96,7 @@ fn item(id: u16) -> H {
 }
 
 fn add(w: H, class: &str, text: &str, style: u32, id: u16, (x, y, cx, cy): (i32, i32, i32, i32)) -> H {
-    let ex = if class == "EDIT" || class == "LISTBOX" { WS_EX_CLIENTEDGE } else { 0 };
-    let at = (scale(x), scale(y), scale(cx), scale(cy));
-    let c = new_window(ex, class, text, WS_CHILD | WS_VISIBLE | style, at, w, id as usize as H);
-    send(c, WM_SETFONT, ui_font(false) as usize, 0);
-    c
+    control(w, class, text, style, id, (scale(x), scale(y), scale(cx), scale(cy)), ui_font(false))
 }
 
 /// The settings' font (semibold for the section headings), made once at the main window's DPI.

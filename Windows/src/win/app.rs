@@ -289,10 +289,7 @@ fn menu() -> H {
 }
 
 fn child(class: &str, text: &str, style: u32, id: u16) -> H {
-    let w =
-        new_window(0, class, text, WS_CHILD | WS_VISIBLE | style, (0, 0, 0, 0), app().window.get(), id as usize as H);
-    send(w, WM_SETFONT, app().font.get() as usize, 0);
-    w
+    control(app().window.get(), class, text, style, id, (0, 0, 0, 0), app().font.get())
 }
 
 fn create(window: H) {
@@ -606,19 +603,19 @@ pub fn recolour() {
     let found = marks(&text);
     let (primary, secondary, tint) = mark_colours();
     a.quiet.set(true);
-    let mut count = 0i32;
-    let tom = |index: usize, value: i32| unsafe {
+    // ITextDocument's Freeze (18) and Unfreeze (19), and Undo (22).
+    let freeze = |index: usize| unsafe {
         if !doc.is_null() {
-            com::<unsafe extern "system" fn(H, i32, *mut i32) -> i32>(doc, index)(doc, value, null_mut());
+            com::<unsafe extern "system" fn(H, *mut i32) -> i32>(doc, index)(doc, &mut 0);
         }
     };
-    unsafe {
+    let undo = |value: i32| unsafe {
         if !doc.is_null() {
-            com::<unsafe extern "system" fn(H, *mut i32) -> i32>(doc, 18)(doc, &mut count);
-            // Freeze
+            com::<unsafe extern "system" fn(H, i32, *mut i32) -> i32>(doc, 22)(doc, value, null_mut());
         }
-    }
-    tom(22, -9999995); // Undo(tomSuspend)
+    };
+    freeze(18);
+    undo(-9999995); // tomSuspend
     let (mut selection, mut scroll) = (Range::default(), [0i32; 2]);
     send(ed, EM_EXGETSEL, 0, &mut selection as *mut Range as isize);
     send(ed, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
@@ -647,13 +644,8 @@ pub fn recolour() {
     }
     send(ed, EM_EXSETSEL, 0, &selection as *const Range as isize);
     send(ed, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
-    tom(22, -9999994); // Undo(tomResume)
-    unsafe {
-        if !doc.is_null() {
-            com::<unsafe extern "system" fn(H, *mut i32) -> i32>(doc, 19)(doc, &mut count);
-            // Unfreeze
-        }
-    }
+    undo(-9999994); // tomResume
+    freeze(19);
     a.quiet.set(false);
 }
 

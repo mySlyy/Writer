@@ -89,9 +89,7 @@ fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
     let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, 0);
     let add = |class: &str, text: &str, style: u32, id: u16| {
-        let ex = if class == "EDIT" { WS_EX_CLIENTEDGE } else { 0 };
-        let c = new_window(ex, class, text, WS_CHILD | WS_VISIBLE | style, (0, 0, 0, 0), w, id as usize as H);
-        send(c, WM_SETFONT, font as usize, 0);
+        control(w, class, text, style, id, (0, 0, 0, 0), font);
     };
     let whole = job().is_some_and(|j| j.range.min == 0 && j.range.max as usize == editor_text().len());
     let what = if whole { "the whole document" } else { "the selected text" };

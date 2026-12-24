@@ -15,45 +15,33 @@ pub fn load_fonts() {
     let exe = narrow(&exe);
     let dir = exe.rsplit_once('\\').map_or("", |d| d.0);
     for folder in [format!("{dir}\\Fonts"), file::data_file("Fonts")] {
-        let mut found = [0u16; 296];
-        let h = unsafe { FindFirstFileW(wide(&format!("{folder}\\*")).as_ptr(), &mut found) };
-        if h == INVALID {
-            continue;
-        }
-        loop {
-            let name = narrow(&found[22..]);
+        for name in file::names(&format!("{folder}\\*")) {
             let lower = name.to_ascii_lowercase();
             if lower.ends_with(".ttf") || lower.ends_with(".otf") {
-                unsafe { AddFontResourceExW(wide(&format!("{folder}\\{name}")).as_ptr(), 0x10, null_mut()) };
                 // FR_PRIVATE
-            }
-            if unsafe { FindNextFileW(h, &mut found) } == 0 {
-                break;
+                unsafe { AddFontResourceExW(wide(&format!("{folder}\\{name}")).as_ptr(), 0x10, null_mut()) };
             }
         }
-        unsafe { FindClose(h) };
     }
 }
 
-/// A picture for the page: a data: URL, a file beside the document, or (once downloaded) one from the web. None
-/// when it is larger than the `left` bytes of the page's share (a file that large is not read).
-fn picture(src: &str, left: &mut usize) -> Option<Picture> {
+/// A picture's bytes: a data: URL, a file beside the document, or (once downloaded, never waited for) one from the
+/// web. None for a file larger than `left` bytes, which is not read.
+fn picture_bytes(src: &str, left: usize) -> Option<Vec<u8>> {
     let lower = src.to_ascii_lowercase();
-    let bytes = if lower.starts_with("data:") {
-        data_url(src)?
-    } else if lower.starts_with("http://") || lower.starts_with("https://") {
-        net::picture(src)?
-    } else {
-        let path = app().path.borrow().clone();
-        let dir = path.rsplit_once('\\').map(|d| d.0)?;
-        let file = rtf::picture_path(src, dir)?;
-        if file::stamp(&file)?[2] as usize > *left {
-            return None;
-        }
-        file::read(&file).ok()?
-    };
-    *left = left.checked_sub(bytes.len())?;
-    Picture::new(bytes)
+    if lower.starts_with("data:") {
+        return data_url(src);
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return net::picture(src);
+    }
+    let path = app().path.borrow().clone();
+    let dir = path.rsplit_once('\\').map(|d| d.0)?;
+    let file = rtf::picture_path(src, dir)?;
+    if file::stamp(&file)?[2] as usize > left {
+        return None;
+    }
+    file::read(&file).ok()
 }
 
 /// The preview's text width in twips at the window's DPI.
@@ -74,9 +62,12 @@ fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
     if let (Some(b), true) = (brand, framed) {
         html += &footer_html(b);
     }
-    // At most 32 MB of pictures on the page, which its RTF holds twice over (as hex): the rest show their alt text.
-    let mut left = 32 << 20;
-    rtf::document(&html, &Look::of(brand, width), &mut |src: &str| picture(src, &mut left))
+    let mut left = PICTURES;
+    rtf::document(&html, &Look::of(brand, width), &mut |src: &str| {
+        let bytes = picture_bytes(src, left)?;
+        left = left.checked_sub(bytes.len())?;
+        Picture::new(bytes)
+    })
 }
 
 /// Lays the page out again, keeping the scroll position.
@@ -130,6 +121,8 @@ pub fn follow(range: Range) {
 
 // PDF: A4, as WriterKit's PDFExport: 56 pt side margins, 84 pt bands for header and footer.
 
+/// At most 32 MB of pictures on a page, which its RTF holds twice over (as hex): the rest show their alt text.
+const PICTURES: usize = 32 << 20;
 const SIDE: i32 = 56;
 const BAND: i32 = 84;
 const A4: (i32, i32) = (595, 842);
@@ -187,9 +180,7 @@ pub fn export() {
     let a = app();
     let title = file::title();
     let out = format!("{}\\{title}.pdf", known(&FOLDERID_DOWNLOADS, ""));
-    let fail = |why: &str| {
-        ask(a.window.get(), &format!("The PDF could not be made.\n\n{why}"), MB_OK | MB_ICONERROR);
-    };
+    let fail = |why: &str| file::problem(&format!("The PDF could not be made.\n\n{why}"));
     // Printed beside it first: an earlier export stays until the new one is complete, as on macOS.
     let temp_path = format!("{out}.{}.tmp", unsafe { GetCurrentProcessId() });
     let temp = wide(&temp_path);
@@ -254,7 +245,7 @@ pub fn export() {
         }
         starts.push(page_end(body, &story, start, fit));
     }
-    let logo = brand.as_ref().filter(|b| !b.logo_url.is_empty()).and_then(|b| logo_bytes(&b.logo_url));
+    let logo = brand.as_ref().filter(|b| !b.logo_url.is_empty()).and_then(|b| picture_bytes(&b.logo_url, PICTURES));
     let mut ok = unsafe { StartDocW(dc, &doc) } > 0;
     for (n, &start) in starts.iter().enumerate() {
         ok = ok && unsafe { StartPage(dc) } > 0;
@@ -379,15 +370,6 @@ fn repeat_header(body: H, story: &[u16], fr: &mut FormatRange, rc: Rect, start: 
             fr.rc.bottom
         }
         _ => rc.top,
-    }
-}
-
-/// The logo as the preview shows it: never downloaded here, which would hold the window up to a minute.
-fn logo_bytes(url: &str) -> Option<Vec<u8>> {
-    if url.to_ascii_lowercase().starts_with("data:") {
-        data_url(url)
-    } else {
-        net::picture(url)
     }
 }
 

@@ -99,6 +99,21 @@ pub fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), u32> {
     Err(error)
 }
 
+/// The names of the files `pattern` (a folder and a wildcard) matches.
+pub fn names(pattern: &str) -> Vec<String> {
+    let (mut found, mut names) = ([0u16; 296], Vec::new());
+    let h = unsafe { FindFirstFileW(wide(pattern).as_ptr(), &mut found) };
+    let mut more = h != INVALID;
+    while more {
+        names.push(narrow(&found[22..]));
+        more = unsafe { FindNextFileW(h, &mut found) } != 0;
+    }
+    if h != INVALID {
+        unsafe { FindClose(h) };
+    }
+    names
+}
+
 /// A file's last write time and size, to notice changes made elsewhere.
 pub fn stamp(path: &str) -> Option<[u32; 3]> {
     let mut data = [0u32; 9];
@@ -339,7 +354,7 @@ fn remove(path: &str) -> bool {
     unsafe { DeleteFileW(wide(path).as_ptr()) != 0 }
 }
 
-fn problem(text: &str) {
+pub fn problem(text: &str) {
     ask(app().window.get(), text, MB_OK | MB_ICONERROR);
 }
 
@@ -436,14 +451,8 @@ pub fn finish() {
 /// Text left by a process that is gone: open it (in a window of its own), discard it, or keep it for later.
 pub fn offer_recovery(window: H) {
     let folder = recovery_folder();
-    let mut found = [0u16; 296];
-    let h = unsafe { FindFirstFileW(wide(&format!("{folder}\\*.json")).as_ptr(), &mut found) };
-    if h == INVALID {
-        return;
-    }
     let mut orphans = Vec::new();
-    loop {
-        let name = narrow(&found[22..]);
+    for name in names(&format!("{folder}\\*.json")) {
         let id = name.trim_end_matches(".json");
         let own = id == own_id();
         // A live process holds its lock open, and the lock cannot be removed.
@@ -451,11 +460,7 @@ pub fn offer_recovery(window: H) {
         if !own && (remove(&lock) || stamp(&lock).is_none()) {
             orphans.push(format!("{folder}\\{name}"));
         }
-        if unsafe { FindNextFileW(h, &mut found) } == 0 {
-            break;
-        }
     }
-    unsafe { FindClose(h) };
     for file in orphans {
         let Some((path, _, _)) = recovered(&file) else { continue };
         let name = if path.is_empty() { "an untitled document" } else { &path };

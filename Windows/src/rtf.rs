@@ -30,6 +30,9 @@ pub struct Look {
 impl Look {
     /// The page's look: the brand's colours and fonts (only safe ones reach the RTF), else WriterKit's plain page.
     pub fn of(brand: Option<&Brand>, width: i32) -> Look {
+        // No brand: empty fields, so every value is the plain page's (Brand::new's ink is its #1A1A1A).
+        let none = Brand::new("", "", "", "");
+        let b = brand.unwrap_or(&none);
         let font = |name: &str, default: &str| {
             let name = safe_font(name);
             if name.is_empty() {
@@ -39,23 +42,13 @@ impl Look {
             }
         };
         let plain = (0x1A, 0x1A, 0x1A);
-        match brand {
-            Some(b) => Look {
-                ink: safe_colour(&b.ink, plain),
-                primary: safe_colour(&b.primary, plain),
-                secondary: safe_colour(&b.secondary, (0x0B, 0x57, 0xD0)),
-                body_font: font(&b.body_font, "Segoe UI"),
-                mono_font: font(&b.mono_font, "Consolas"),
-                width,
-            },
-            None => Look {
-                ink: plain,
-                primary: plain,
-                secondary: (0x0B, 0x57, 0xD0),
-                body_font: "Segoe UI".into(),
-                mono_font: "Consolas".into(),
-                width,
-            },
+        Look {
+            ink: safe_colour(&b.ink, plain),
+            primary: safe_colour(&b.primary, plain),
+            secondary: safe_colour(&b.secondary, (0x0B, 0x57, 0xD0)),
+            body_font: font(&b.body_font, "Segoe UI"),
+            mono_font: font(&b.mono_font, "Consolas"),
+            width,
         }
     }
 }
@@ -563,30 +556,24 @@ impl<'a> Writer<'a> {
 
     fn end(&mut self, name: &str) {
         let heading = name.len() == 2 && name.starts_with('h') && name != "hr";
+        // A block's end closes its open paragraph first, in the block's frame.
+        if heading || matches!(name, "p" | "li" | "ul" | "ol" | "blockquote" | "pre") {
+            self.close();
+        }
         match name {
-            "p" => {
-                self.close();
-                self.margin(225);
-            }
-            _ if heading => {
-                self.close();
-                self.margin(280);
-            }
-            "li" => self.close(),
+            "p" => self.margin(225),
+            _ if heading => self.margin(280),
             "ul" | "ol" => {
-                self.close();
                 self.lists.pop();
                 if self.lists.is_empty() {
                     self.margin(225);
                 }
             }
             "blockquote" => {
-                self.close();
                 self.quotes -= 1;
                 self.margin(225);
             }
             "pre" => {
-                self.close();
                 self.pre = false;
                 self.margin(225);
             }
