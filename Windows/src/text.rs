@@ -80,3 +80,12 @@ pub fn encode(text: &str, format: Format) -> Vec<u8> {
         Encoding::Utf16Be => [0xFE, 0xFF].into_iter().chain(units(true)).collect(),
     }
 }
+
+/// A 64-bit FNV-1a hash of UTF-16 text, to compare the editor's text with the saved text.
+pub fn fingerprint(units: &[u16]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in units.iter().flat_map(|u| u.to_le_bytes()) {
+        hash = (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}

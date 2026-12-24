@@ -58,6 +58,8 @@ pub struct App {
     pub format: Cell<writer::text::Format>,
     pub stamp: Cell<Option<[u32; 3]>>,
     pub dirty: Cell<bool>,
+    /// The text as last read or saved, as a fingerprint: undoing back to it leaves no unsaved changes.
+    pub saved: Cell<u64>,
     /// Changes the app makes itself (loading, colouring) are not edits.
     pub quiet: Cell<bool>,
     pub store: RefCell<BrandStore>,
@@ -110,6 +112,7 @@ pub fn run() -> u32 {
         format: Cell::new(Default::default()),
         stamp: Cell::new(None),
         dirty: Cell::new(false),
+        saved: Cell::new(writer::text::fingerprint(&[])),
         quiet: Cell::new(false),
         store: RefCell::new(BrandStore::default()),
         store_stamp: Cell::new(None),
@@ -796,6 +799,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_TIMER if wp == RENDER_TIMER => {
             KillTimer(w, RENDER_TIMER);
+            file::compare_saved();
             recolour();
             page::render();
         }

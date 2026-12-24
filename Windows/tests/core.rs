@@ -3,7 +3,7 @@
 use writer::haven::{self, Event};
 use writer::json::{obj, s, Json};
 use writer::rtf::{self, Look, Picture};
-use writer::text::{decode, encode, Encoding, Format, Problem};
+use writer::text::{decode, encode, fingerprint, Encoding, Format, Problem};
 
 #[test]
 fn files_keep_their_encoding_and_line_ends() {
@@ -30,6 +30,15 @@ fn line_ends_are_normalised() {
     assert_eq!((text.as_str(), format.crlf), ("a\nb\nc\nd", true));
     assert_eq!(encode("a\nb\r\nc", format), b"a\r\nb\r\nc", "the first line's ending is used for all");
     assert_eq!(encode("a\r\nb", Format::default()), b"a\nb");
+}
+
+#[test]
+fn fingerprints() {
+    assert_eq!(fingerprint(&[]), 0xcbf29ce484222325, "FNV-1a's offset basis");
+    assert_eq!(fingerprint(&[0x61]), 0x089be207b544f1e4);
+    let text: Vec<u16> = "Hello\r".encode_utf16().collect();
+    assert_eq!(fingerprint(&text), 0x1d41362863be4bca);
+    assert_ne!(fingerprint(&[0x61, 0x62]), fingerprint(&[0x62, 0x61]));
 }
 
 #[test]

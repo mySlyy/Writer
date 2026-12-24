@@ -6,7 +6,7 @@ use super::sys::*;
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use writer::json::{obj, s, Json};
-use writer::text::{decode, encode, lines, Encoding, Format, Problem};
+use writer::text::{decode, encode, fingerprint, lines, Encoding, Format, Problem};
 
 /// Larger files are not opened: RichEdit would hold them, but no one writes Markdown this long.
 const MAX_FILE: i64 = 64 << 20;
@@ -245,9 +245,20 @@ fn write_document(path: &str) -> bool {
 
 fn mark_saved() {
     app().dirty.set(false);
+    app().saved.set(fingerprint(&editor_text()));
     TOUCHED.store(false, Ordering::Relaxed);
     let _ = remove(&recovery_file(&own_id()));
     update_title();
+}
+
+/// After a pause in typing: back at the saved text, as after undoing every change, nothing is unsaved.
+pub fn compare_saved() {
+    let a = app();
+    let changed = fingerprint(&editor_text()) != a.saved.get();
+    if changed != a.dirty.get() {
+        a.dirty.set(changed);
+        update_title();
+    }
 }
 
 fn remove(path: &str) -> bool {
@@ -404,6 +415,7 @@ fn recover(file: &str) {
     }
     set_editor_text(&text);
     a.dirty.set(true);
+    a.saved.set(0); // unknown: the file's text was never in this editor
     touched();
     keep();
     remove(file);
