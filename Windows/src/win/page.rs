@@ -355,13 +355,10 @@ fn repeat_header(body: H, story: &[u16], fr: &mut FormatRange, rc: Rect, start: 
     // A row is FFF9 CR, its cells (each ending in 07), FFFB CR; the rows of a table follow each other.
     let mut first = start as usize;
     while story.get(first) == Some(&0xFFF9) && first >= 2 && story[first - 2] == 0xFFFB {
-        match story[..first - 2].iter().rposition(|&c| c == 0xFFF9) {
-            Some(row) => first = row,
-            None => break,
-        }
+        let Some(row) = story[..first - 2].iter().rposition(|&c| c == 0xFFF9) else { break };
+        first = row;
     }
-    let end = story[first..].iter().position(|&c| c == 0xFFFB);
-    match end {
+    match story[first..].iter().position(|&c| c == 0xFFFB) {
         Some(end) if first < start as usize && keeps_with_next(body, story, first) => {
             let head = Range { min: first as i32, max: (first + end + 2) as i32 };
             lay_out(body, fr, rc, head, draw);

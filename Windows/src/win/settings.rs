@@ -402,8 +402,7 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_CTLCOLORBTN => return label_colours(wp as H),
         WM_COLOURS => {
-            let found = *alloc::boxed::Box::from_raw(lp as *mut Colours);
-            match found {
+            match *alloc::boxed::Box::from_raw(lp as *mut Colours) {
                 Ok(c) => {
                     for (n, value) in c.iter().enumerate() {
                         set_text(item(FIELDS[2 + n]), value);
@@ -414,10 +413,7 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             set_text(item(REFRESH), "Refresh Colo&urs from Website");
             update_refresh();
         }
-        WM_STATUS => {
-            let status = *alloc::boxed::Box::from_raw(lp as *mut String);
-            app::announce(item(HAVEN), &status);
-        }
+        WM_STATUS => app::announce(item(HAVEN), &alloc::boxed::Box::from_raw(lp as *mut String)),
         WM_DESTROY => {
             for line in [HAVEN, ERROR] {
                 app::live_region(item(line), false);

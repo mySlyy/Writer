@@ -165,8 +165,7 @@ fn start() {
     let (window, stop, text) = (WINDOW.load(Ordering::Relaxed) as usize, j.stop.clone(), j.original.clone());
     net::thread(move || {
         let tell = |u: Update| net::post(window, WM_UPDATE, u);
-        let outcome = revise(&text, &instruction, &stop, &tell);
-        tell(match outcome {
+        tell(match revise(&text, &instruction, &stop, &tell) {
             Ok(finish) => Update::Done(finish),
             Err(e) if e == STOPPED => Update::Done(Some("cancelled".into())),
             Err(e) => Update::Failed(e),
@@ -219,8 +218,7 @@ fn finished(usable: bool) {
 /// The revision into the document as one undoable edit, unless the text changed meanwhile.
 fn replace() {
     let Some(j) = job() else { return };
-    let now = file::editor_slice(j.range.min as usize, j.range.max as usize);
-    if now != j.original {
+    if file::editor_slice(j.range.min as usize, j.range.max as usize) != j.original {
         return show_status("The document changed since you asked. Revise again.");
     }
     let revised = haven::revised(&j.answer, &j.original);
@@ -461,11 +459,7 @@ impl Pipe {
 
 /// For Settings: whether Haven answers, and which.
 pub fn status() -> String {
-    let mut pipe = match Pipe::connect() {
-        Ok(p) => p,
-        Err(e) => return format!("Not connected: {e}"),
-    };
-    match pipe.hello(&|| false) {
+    match Pipe::connect().and_then(|mut pipe| pipe.hello(&|| false)) {
         Ok(hello) => {
             let server = hello.get("server");
             let name = server.and_then(|s| s.get("name")).and_then(Json::str).unwrap_or("Haven");
@@ -496,12 +490,11 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
         let request = grant.get("request_id").and_then(Json::str).unwrap_or("").to_string();
         tell(Update::Status("Waiting for you to allow Writer in Slyy Haven...".into()));
         let allowed = loop {
-            if stop.load(Ordering::Relaxed) {
+            if stopped() {
                 return Ok(Some("cancelled".into()));
             }
             // Stop ends the wait at once; the request stays in Haven for the user to decide later.
-            let event =
-                if early.is_empty() { pipe.next(&mut |_| stop.load(Ordering::Relaxed))? } else { early.remove(0) };
+            let event = if early.is_empty() { pipe.next(&mut |_| stopped())? } else { early.remove(0) };
             if let Event::Decided { request: r, allowed } = event {
                 if r == request {
                     break allowed;
@@ -524,7 +517,7 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
     // or two (50 polls), Writer stops waiting for it.
     let mut since_cancel: Option<u32> = None;
     let mut cancel = |p: &Pipe| {
-        if !stop.load(Ordering::Relaxed) {
+        if !stopped() {
             return false;
         }
         let waited = since_cancel.get_or_insert_with(|| {
@@ -547,7 +540,7 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
                     };
                 }
             }
-            Event::Other if stop.load(Ordering::Relaxed) => return Err(STOPPED.into()),
+            Event::Other if stopped() => return Err(STOPPED.into()),
             _ => {}
         }
     }

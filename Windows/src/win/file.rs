@@ -305,10 +305,7 @@ pub fn save() -> bool {
 }
 
 pub fn save_as() -> bool {
-    match dialog(true) {
-        Some(path) => write_document(&path),
-        None => false,
-    }
+    dialog(true).is_some_and(|path| write_document(&path))
 }
 
 fn write_document(path: &str) -> bool {
@@ -377,13 +374,8 @@ fn dialog(save: bool) -> Option<String> {
     o.def_ext = ext.as_ptr();
     // OFN_EXPLORER | OFN_NOCHANGEDIR, and OFN_OVERWRITEPROMPT or OFN_FILEMUSTEXIST
     o.flags = 0x80000 | 0x8 | if save { 0x2 } else { 0x1000 };
-    let ok = unsafe {
-        if save {
-            GetSaveFileNameW(&mut o)
-        } else {
-            GetOpenFileNameW(&mut o)
-        }
-    };
+    let show = if save { GetSaveFileNameW } else { GetOpenFileNameW };
+    let ok = unsafe { show(&mut o) };
     (ok != 0).then(|| narrow(&file))
 }
 

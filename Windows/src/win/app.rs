@@ -361,8 +361,7 @@ pub fn live_region(control: H, on: bool) {
             let clear: unsafe extern "system" fn(H, H, i32, i32, *const Guid, i32) -> i32 = com(p, 9);
             clear(p, control, -4, 0, &LIVE, 1);
         }
-        let release: unsafe extern "system" fn(H) -> u32 = com(p, 2);
-        release(p);
+        com::<unsafe extern "system" fn(H) -> u32>(p, 2)(p); // Release
     }
 }
 
@@ -851,10 +850,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             file::show(&narrow(&buf));
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H),
-        WM_PICTURE => {
-            let picture = Box::from_raw(lp as *mut (String, Option<Vec<u8>>));
-            net::arrived(*picture);
-        }
+        WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {
             if file::confirm_discard() {
                 DestroyWindow(w);
