@@ -214,6 +214,21 @@ pub struct BitmapData {
     pub reserved: usize,
 }
 
+#[repr(C)]
+pub struct BitmapInfoHeader {
+    pub size: u32,
+    pub width: i32,
+    pub height: i32,
+    pub planes: u16,
+    pub bits: u16,
+    pub compression: u32,
+    pub image_size: u32,
+    pub x_per_metre: i32,
+    pub y_per_metre: i32,
+    pub colours_used: u32,
+    pub colours_important: u32,
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetProcessHeap() -> H;
@@ -375,6 +390,21 @@ extern "system" {
     pub fn CreateDCW(driver: *const u16, device: *const u16, port: *const u16, mode: *const u8) -> H;
     pub fn DeleteDC(dc: H) -> i32;
     pub fn GetDeviceCaps(dc: H, i: i32) -> i32;
+    pub fn StretchDIBits(
+        dc: H,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        bits: *const u8,
+        info: *const BitmapInfoHeader,
+        usage: u32,
+        rop: u32,
+    ) -> i32;
     pub fn StartDocW(dc: H, d: *const DocInfo) -> i32;
     pub fn EndDoc(dc: H) -> i32;
     pub fn AbortDoc(dc: H) -> i32;
@@ -462,10 +492,12 @@ extern "system" {
     pub fn GdipBitmapLockBits(bitmap: H, rect: *const [i32; 4], mode: u32, format: i32, data: *mut BitmapData) -> i32;
     pub fn GdipBitmapUnlockBits(bitmap: H, data: *mut BitmapData) -> i32;
     pub fn GdipDisposeImage(image: H) -> i32;
-    pub fn GdipCreateFromHDC(dc: H, graphics: *mut H) -> i32;
+    pub fn GdipCreateBitmapFromScan0(w: i32, h: i32, stride: i32, format: i32, scan0: *mut u8, bitmap: *mut H) -> i32;
+    pub fn GdipGetImageGraphicsContext(image: H, graphics: *mut H) -> i32;
+    pub fn GdipSetInterpolationMode(graphics: H, mode: i32) -> i32;
+    pub fn GdipGraphicsClear(graphics: H, argb: u32) -> i32;
     pub fn GdipDrawImageRectI(graphics: H, image: H, x: i32, y: i32, w: i32, h: i32) -> i32;
     pub fn GdipDeleteGraphics(graphics: H) -> i32;
-    pub fn GdipSetPageUnit(graphics: H, unit: u32) -> i32;
 }
 
 #[link(name = "shlwapi")]
