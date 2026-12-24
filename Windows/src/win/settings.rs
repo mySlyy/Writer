@@ -160,16 +160,22 @@ fn create(w: H) {
     let labels =
         ["Name", "Website", "Headings colour", "Link colour", "Text colour", "Text font", "Code font", "Logo URL"];
     let rows = [136, 168, 236, 268, 300, 332, 364, 396];
-    for (n, (label, y)) in labels.iter().zip(rows).enumerate() {
-        add(w, "STATIC", label, 0, 0, (222, y + 4, 116, 20));
+    // A label is level with its field's text, which an edit draws inside its border and a pixel lower.
+    let down = unsafe { GetSystemMetricsForDpi(46, app::dpi() as u32) } + 1; // SM_CYEDGE
+    let label = |text: &str, y: i32| {
+        let c = add(w, "STATIC", text, 0, 0, (222, y, 116, 20));
+        unsafe { MoveWindow(c, scale(222), scale(y) + down, scale(116), scale(20), 0) };
+    };
+    for (n, (text, y)) in labels.iter().zip(rows).enumerate() {
+        label(text, y);
         let width = if (2..5).contains(&n) { 100 } else { 360 };
         add(w, "EDIT", "", ES_AUTOHSCROLL | tab, FIELDS[n], (340, y, width, 24));
         if (2..5).contains(&n) {
             add(w, "STATIC", "", SS_NOTIFY, SWATCHES[n - 2], (448, y + 2, 20, 20));
         }
     }
-    add(w, "BUTTON", "Refresh Colours from Website", tab, REFRESH, (340, 200, 240, 28));
-    add(w, "STATIC", "Footer", 0, 0, (222, 432, 116, 20));
+    add(w, "BUTTON", "Refresh Colours from Website", tab, REFRESH, (460, 200, 240, 28));
+    label("Footer", 428);
     for (n, align) in [0, ES_CENTER, ES_RIGHT].iter().enumerate() {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
         // A label of no size names each box for screen readers, as on macOS.

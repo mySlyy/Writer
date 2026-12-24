@@ -312,7 +312,7 @@ fn create(window: H) {
     a.dpi.set(unsafe { GetDpiForWindow(window) });
     a.font.set(ui_font(a.dpi.get(), 0));
     // Names for screen readers: a control's name is the label before it.
-    a.label.set(child("STATIC", "Brand", 0, 0));
+    a.label.set(child("STATIC", "Brand", SS_CENTERIMAGE, 0));
     a.brands.set(child("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, BRANDS));
     a.apply.set(child("BUTTON", "Apply branding", BS_AUTOCHECKBOX | WS_TABSTOP, APPLY));
     a.export.set(child("BUTTON", "Export PDF", BS_PUSHBUTTON | WS_TABSTOP, EXPORT));
@@ -395,16 +395,22 @@ fn layout() {
         unsafe { ShowWindow(w, has_brands as i32 * 5) };
     }
     let place = |w: H, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(w, x, y, cx, cy, 1) };
-    place(a.label.get(), scale(10), scale(12), scale(44), scale(20));
-    place(a.brands.get(), scale(56), scale(7), scale(200), scale(300));
-    place(a.apply.get(), scale(268), scale(10), scale(140), scale(22));
-    place(a.export.get(), width - scale(118), scale(6), scale(110), scale(28));
+    // On the bar's middle line. A drop-down list is as tall as its font makes it; its label and the box beside it
+    // take its height, so their text lines up with the brand's name.
+    let mut list = Rect::default();
+    unsafe { GetWindowRect(a.brands.get(), &mut list) };
+    let (cy, mid) = (list.bottom - list.top, bar / 2);
+    place(a.label.get(), scale(10), mid - cy / 2, scale(44), cy);
+    place(a.brands.get(), scale(56), mid - cy / 2, scale(200), scale(300));
+    place(a.apply.get(), scale(268), mid - cy / 2, scale(140), cy);
+    place(a.export.get(), width - scale(118), mid - scale(14), scale(110), scale(28));
     let free = (width - gap).max(0);
     let left = ((free as f32 * a.ratio.get()) as i32)
         .clamp(scale(280).min(free), (free - scale(320)).max(scale(280)).min(free));
     place(a.editor.get(), 0, bar + 1, left, height - bar - 1);
     place(a.preview.get(), left + gap, bar + 1, width - left - gap, height - bar - 1);
-    inset(a.editor.get(), scale(8), scale(10));
+    // As NSTextView on macOS: an inset of 8 and the text container's 5 beside the text, 10 above it.
+    inset(a.editor.get(), scale(13), scale(10));
     inset(a.preview.get(), scale(36), scale(28));
     unsafe { InvalidateRect(a.window.get(), null(), 1) };
 }

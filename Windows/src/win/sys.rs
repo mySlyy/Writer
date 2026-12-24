@@ -524,6 +524,7 @@ pub const BS_AUTOCHECKBOX: u32 = 3;
 pub const CBS_DROPDOWNLIST: u32 = 3;
 pub const LBS_NOTIFY: u32 = 1;
 pub const SS_NOTIFY: u32 = 0x100;
+pub const SS_CENTERIMAGE: u32 = 0x200;
 
 pub const BM_GETCHECK: u32 = 0xF0;
 pub const BM_SETCHECK: u32 = 0xF1;
