@@ -102,7 +102,7 @@ fn list(
     out.push_str(&brackets[1..]);
 }
 
-pub fn push_int(out: &mut String, n: i64) {
+fn push_int(out: &mut String, n: i64) {
     if n < 0 {
         out.push('-');
     }

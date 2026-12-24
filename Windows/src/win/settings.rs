@@ -5,7 +5,7 @@ use super::app::{self, app, scale};
 use super::{assist, file, net, sys::*};
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
-use writer::brand::{new_id, rgb, Brand};
+use writer::brand::{new_id, rgb, Brand, BrandStore};
 
 const ASSOCIATE: u16 = 100;
 const HAVEN: u16 = 101;
@@ -264,11 +264,16 @@ fn form() -> Option<Brand> {
 
 fn store(brand: Brand) {
     let id = brand.id.clone();
-    // Another window may have saved brands since: only this brand changes in what the file holds now.
+    change_brands(|brands| brands.save(brand), Some(&id));
+}
+
+/// One change to the brands, saved, then the list (`select` selected) and the form again. Another window may have
+/// saved brands since: the change is made to what the file holds now, so only this brand changes.
+fn change_brands(change: impl FnOnce(&mut BrandStore), select: Option<&str>) {
     app::load_brands();
-    app().store.borrow_mut().save(brand);
+    change(&mut app().store.borrow_mut());
     let result = app::save_brands();
-    fill_list(Some(&id));
+    fill_list(select);
     show_form();
     if let Err(e) = result {
         error(&format!("The brands could not be saved: {e}"));
@@ -315,14 +320,7 @@ fn command(id: u16, code: u32) {
         }
         DELETE => {
             if let Some(b) = selected() {
-                app::load_brands(); // as in store(): only this brand goes
-                app().store.borrow_mut().remove(&b.id);
-                let result = app::save_brands();
-                fill_list(None);
-                show_form();
-                if let Err(e) = result {
-                    error(&format!("The brands could not be saved: {e}"));
-                }
+                change_brands(|brands| brands.remove(&b.id), None);
             }
         }
         REFRESH => {
