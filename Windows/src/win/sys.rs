@@ -145,8 +145,19 @@ pub struct EditStream {
     pub callback: unsafe extern "system" fn(usize, *mut u8, i32, *mut i32) -> u32,
 }
 
+/// FORMATETC: which form of a dragged or copied thing is wanted.
+#[repr(C)]
+pub struct FormatEtc {
+    pub format: u16,
+    pub device: H,
+    pub aspect: u32,
+    pub index: i32,
+    pub medium: u32,
+}
+
 const _: () = assert!(size_of::<CharFormat>() == 116 && size_of::<GetText>() == 28);
 const _: () = assert!(size_of::<EnLink>() == 52 && size_of::<EditStream>() == 20 && size_of::<DocInfo>() == 40);
+const _: () = assert!(size_of::<FormatEtc>() == 32);
 
 #[repr(C)]
 pub struct TextRange {
@@ -308,6 +319,7 @@ extern "system" {
     pub fn EndPaint(w: H, ps: *const [u8; 72]) -> i32;
     pub fn DrawTextW(dc: H, t: *const u16, n: i32, r: *mut Rect, flags: u32) -> i32;
     pub fn GetCursorPos(p: *mut [i32; 2]) -> i32;
+    pub fn GetMessagePos() -> u32;
     pub fn ScreenToClient(w: H, p: *mut [i32; 2]) -> i32;
     pub fn GetDlgItem(w: H, id: i32) -> H;
     pub fn GetDlgCtrlID(w: H) -> i32;
@@ -527,6 +539,7 @@ pub const EM_FORMATRANGE: u32 = 0x439;
 pub const EM_SETCHARFORMAT: u32 = 0x444;
 pub const EM_SETEVENTMASK: u32 = 0x445;
 pub const EM_GETOLEINTERFACE: u32 = 0x43C;
+pub const EM_SETOLECALLBACK: u32 = 0x446;
 pub const EM_GETTEXTRANGE: u32 = 0x44B;
 pub const EM_SETBKGNDCOLOR: u32 = 0x443;
 pub const EM_SETRECT: u32 = 0xB3;
@@ -548,6 +561,10 @@ pub const CFM_BACKCOLOR: u32 = 0x0400_0000;
 pub const CFE_BOLD: u32 = 1;
 pub const CFE_AUTOBACKCOLOR: u32 = 0x0400_0000;
 pub const CF_UNICODETEXT: usize = 13;
+pub const CF_HDROP: u16 = 15;
+pub const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
+pub const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
+pub const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 
 pub const MB_OK: u32 = 0;
 pub const MB_YESNO: u32 = 4;
