@@ -257,6 +257,12 @@ fn rtf_page() {
     assert!(rows[2].contains("\\trpaddt0\\trpaddb150") && rows[2].contains("\\f1\\fs20 c\\cell"), "{doc}");
     let doc = rtf::document("<pre><code>a</code></pre><blockquote><p>q</p></blockquote>", &look, &mut |_| None);
     assert!(doc.contains("\\trpaddt150\\trpaddb150") && doc.contains("\\trpaddt0\\trpaddb0"), "{doc}");
+    // A space after bold or italic text is inside it, where it is as wide: the PDF driver drops a space that starts
+    // a run in another font, and the PDF's text read "boldnext".
+    let doc = rtf::document("<p><strong>a</strong> b <em>c</em>\nd <code>e</code> f</p>", &look, &mut |_| None);
+    assert!(doc.contains("{\\b a }b {\\i c }d {\\f1\\fs19 e} f\\par"), "{doc}");
+    let doc = rtf::document("<table><tr><td><strong>a</strong> b</td></tr></table>", &look, &mut |_| None);
+    assert!(doc.contains("{\\b a }b\\cell"), "{doc}");
     let doc = rtf::document("<h2>Next steps</h2><p>x</p><blockquote><h3>Q</h3></blockquote>", &look, &mut |_| None);
     assert_eq!(doc.matches("\\keepn").count(), 1, "a heading stays with the next, except in a quote's row");
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));

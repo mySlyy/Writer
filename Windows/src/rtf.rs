@@ -207,6 +207,7 @@ pub fn document(html: &str, look: &Look, picture: &mut dyn FnMut(&str) -> Option
         pads: (0, 0),
         size: 22,
         link: None,
+        emphasis: false,
         rows: Vec::new(),
         in_table: false,
         header: false,
@@ -321,6 +322,8 @@ struct Writer<'a> {
     size: i32,
     /// Inside a link: its target when it can be opened.
     link: Option<bool>,
+    /// The last token closed bold or italic text.
+    emphasis: bool,
     /// A table or the footer, collected cell by cell.
     rows: Vec<Vec<Cell>>,
     in_table: bool,
@@ -329,14 +332,15 @@ struct Writer<'a> {
 
 impl<'a> Writer<'a> {
     fn token(&mut self, token: Token) {
+        let after_emphasis = core::mem::take(&mut self.emphasis);
         match token {
-            Token::Text(t) => self.text(&unescape(t)),
+            Token::Text(t) => self.text(&unescape(t), after_emphasis),
             Token::Open(name, attrs) => self.open(name, attrs),
             Token::Close(name) => self.end(name),
         }
     }
 
-    fn text(&mut self, t: &str) {
+    fn text(&mut self, t: &str, after_emphasis: bool) {
         // In a table the line ends between its tags are not text: a cell's text has none.
         if self.in_table && t.contains('\n') {
             return;
@@ -364,6 +368,13 @@ impl<'a> Writer<'a> {
         escape(&t.replace('\n', " "), &mut s);
         if let Some(cell) = self.rows.last_mut().and_then(|r| r.last_mut()) {
             cell.chars += t.chars().count();
+        }
+        // A space just after bold or italic text goes inside it, where it is as wide: the PDF driver drops a space
+        // that starts a run in another font, and the PDF's text would read "boldnext".
+        let runs = self.runs();
+        if after_emphasis && s.starts_with(' ') && runs.ends_with('}') {
+            runs.insert(runs.len() - 1, ' ');
+            s.remove(0);
         }
         self.runs().push_str(&s);
     }
@@ -599,7 +610,11 @@ impl<'a> Writer<'a> {
                 self.footer_row();
                 self.in_table = false;
             }
-            "span" | "strong" | "em" | "del" => self.runs().push('}'),
+            "strong" | "em" => {
+                self.runs().push('}');
+                self.emphasis = true;
+            }
+            "span" | "del" => self.runs().push('}'),
             "code" if !self.pre => self.runs().push('}'),
             "a" => {
                 let close = if self.link == Some(true) { "}}}}" } else { "}" };
