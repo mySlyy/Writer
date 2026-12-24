@@ -4,7 +4,7 @@
 use super::app::{app, WM_PICTURE};
 use super::{page, sys::*};
 use alloc::{boxed::Box, string::String, vec::Vec};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 
 /// Runs `job` on a new thread.
 pub fn thread(job: impl FnOnce() + Send + 'static) {
@@ -141,10 +141,15 @@ pub fn arrived((url, bytes): (String, Option<Vec<u8>>)) {
 
 /// A GDI+ image of PNG, JPEG, GIF or BMP bytes, given to `use_it` (the stream must outlive the image).
 pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    if !STARTED.swap(true, Ordering::SeqCst) {
+    // 0 not started, 1 starting, 2 ready: a second thread waits, as GDI+ refuses images before it has started.
+    static GDIPLUS: AtomicU8 = AtomicU8::new(0);
+    if GDIPLUS.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         let mut token = 0usize;
         unsafe { GdiplusStartup(&mut token, &[1, 0, 0], null_mut()) };
+        GDIPLUS.store(2, Ordering::SeqCst);
+    }
+    while GDIPLUS.load(Ordering::SeqCst) != 2 {
+        unsafe { Sleep(1) };
     }
     let stream = unsafe { SHCreateMemStream(bytes.as_ptr(), bytes.len() as u32) };
     if stream.is_null() {
