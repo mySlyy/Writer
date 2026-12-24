@@ -187,6 +187,7 @@ fn start() {
         let outcome = revise(&text, &instruction, &stop, &tell);
         tell(match outcome {
             Ok(finish) => Update::Done(finish),
+            Err(e) if e == STOPPED => Update::Done(Some("cancelled".into())),
             Err(e) => Update::Failed(e),
         });
     });
@@ -437,21 +438,23 @@ impl Pipe {
         }
     }
 
-    /// The answer to request `id` (notifications before it are passed to `other`).
-    fn answer(&mut self, id: i64, other: &mut Vec<Event>, poll: &mut dyn FnMut(&Pipe) -> bool) -> Result<Json, String> {
+    /// The answer to request `id` (notifications before it are passed to `other`). Stop ends the wait at once,
+    /// with the error STOPPED: a Haven that never answers does not keep the window busy.
+    fn answer(&mut self, id: i64, other: &mut Vec<Event>, stopped: &dyn Fn() -> bool) -> Result<Json, String> {
         loop {
-            match self.next(poll)? {
+            match self.next(&mut |_| stopped())? {
                 Event::Reply(n, reply) if n == id => {
                     return reply.map_err(|(code, message)| haven::explain(code, &message))
                 }
+                Event::Other if stopped() => return Err(STOPPED.into()),
                 e => other.push(e),
             }
         }
     }
 
-    fn hello(&mut self) -> Result<Json, String> {
+    fn hello(&mut self, stopped: &dyn Fn() -> bool) -> Result<Json, String> {
         self.send(1, "haven/initialize", haven::initialize(VERSION))?;
-        let hello = self.answer(1, &mut Vec::new(), &mut |_| false)?;
+        let hello = self.answer(1, &mut Vec::new(), stopped)?;
         match hello.get("protocol").and_then(Json::str) {
             Some(protocol) if haven::compatible(protocol) => Ok(hello),
             _ => Err(haven::explain(-32001, "")),
@@ -465,7 +468,7 @@ pub fn status() -> String {
         Ok(p) => p,
         Err(e) => return format!("Not connected: {e}"),
     };
-    match pipe.hello() {
+    match pipe.hello(&|| false) {
         Ok(hello) => {
             let server = hello.get("server");
             let name = server.and_then(|s| s.get("name")).and_then(Json::str).unwrap_or("Haven");
@@ -477,13 +480,17 @@ pub fn status() -> String {
     }
 }
 
+/// How a wait for Haven ends when the user presses Stop.
+const STOPPED: &str = "stopped";
+
 /// The worker: hello, the grant (waiting for the user's decision in Haven), then the streamed revision.
 fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update)) -> Result<Option<String>, String> {
+    let stopped = || stop.load(Ordering::Relaxed);
     let mut pipe = Pipe::connect()?;
-    pipe.hello()?;
+    pipe.hello(&stopped)?;
     let mut early = Vec::new();
     pipe.send(2, "grants/request", haven::grant())?;
-    let grant = pipe.answer(2, &mut early, &mut |_| false)?;
+    let grant = pipe.answer(2, &mut early, &stopped)?;
     if grant.get("status").and_then(Json::str) == Some("pending") {
         let request = grant.get("request_id").and_then(Json::str).unwrap_or("").to_string();
         tell(Update::Status("Waiting for you to allow Writer in Slyy Haven...".into()));
@@ -506,7 +513,8 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
     }
     tell(Update::Status("Writing...".into()));
     pipe.send(3, "chat/stream", haven::revise(text, instruction))?;
-    let reply = pipe.answer(3, &mut early, &mut |_| false)?;
+    // Stopped before Haven names the stream: closing the pipe is the only way left to tell it.
+    let reply = pipe.answer(3, &mut early, &stopped)?;
     let stream = reply.get("stream_id").and_then(Json::str).unwrap_or("").to_string();
     // Stop sends chat/cancel once; Haven then finishes the stream with "cancelled".
     let mut cancel_sent = false;
