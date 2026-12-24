@@ -122,6 +122,9 @@ pub fn run() -> u32 {
         tom: Cell::new(null_mut()),
         laid_out: Cell::new(0),
     };
+    if file::open_elsewhere() {
+        return 0;
+    }
     unsafe {
         *APP.0.get() = Some(a);
         OleInitialize(null_mut());

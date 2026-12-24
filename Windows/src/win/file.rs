@@ -103,6 +103,63 @@ pub fn title() -> String {
     String::from(if stem.is_empty() { "Untitled" } else { stem })
 }
 
+// Every window is a process of its own and names its file in a window property, so a file that is open already
+// is brought forward instead of being opened twice, as on macOS.
+
+const OPEN_FILE: &str = "SlyyWriterFile";
+
+/// The file's full path in capitals (as NTFS compares names), as a fingerprint; 0 for no file.
+fn file_key(path: &str) -> usize {
+    let path = wide(path);
+    let n = unsafe { GetFullPathNameW(path.as_ptr(), 0, null_mut(), null_mut()) };
+    let mut full = alloc::vec![0u16; n as usize];
+    let n = unsafe { GetFullPathNameW(path.as_ptr(), n, full.as_mut_ptr(), null_mut()) };
+    full.truncate(n as usize);
+    if full.is_empty() {
+        return 0;
+    }
+    unsafe { CharUpperBuffW(full.as_mut_ptr(), n) };
+    (fingerprint(&full) as usize).max(1)
+}
+
+/// The window's file, and the property other windows look for.
+fn set_path(path: &str) {
+    let a = app();
+    *a.path.borrow_mut() = path.into();
+    unsafe { SetPropW(a.window.get(), wide(OPEN_FILE).as_ptr(), file_key(path) as H) };
+}
+
+/// Brings forward the window that has `path` open; false when none has.
+fn bring_forward(path: &str) -> bool {
+    let (key, class, name) = (file_key(path), wide("SlyyWriter"), wide(OPEN_FILE));
+    if key == 0 {
+        return false;
+    }
+    let mut w = null_mut();
+    loop {
+        w = unsafe { FindWindowExW(null_mut(), w, class.as_ptr(), null()) };
+        if w.is_null() {
+            return false;
+        }
+        if unsafe { GetPropW(w, name.as_ptr()) } as usize == key {
+            break;
+        }
+    }
+    unsafe {
+        if IsIconic(w) != 0 {
+            ShowWindow(w, 9); // SW_RESTORE
+        }
+        SetForegroundWindow(w);
+    }
+    true
+}
+
+/// Before a start: the file on the command line is open in another window, which comes forward instead.
+pub fn open_elsewhere() -> bool {
+    let args = arguments();
+    args.get(1).is_some_and(|path| path != "--recover" && bring_forward(path))
+}
+
 /// After a start: the file given on the command line, or recovered text.
 pub fn start() {
     EDITOR.store(app().editor.get(), Ordering::Relaxed);
@@ -156,7 +213,7 @@ pub fn confirm_discard() -> bool {
 pub fn new_document() {
     if confirm_discard() {
         let a = app();
-        a.path.borrow_mut().clear();
+        set_path("");
         a.format.set(Format::default());
         a.stamp.set(None);
         set_editor_text("");
@@ -170,9 +227,12 @@ pub fn open() {
     }
 }
 
-/// A chosen or dropped file: here if this window is blank, else in a new one. Opening never closes a document,
-/// as on macOS.
+/// A chosen or dropped file: its window brought forward when one has it open, else here if this window is blank,
+/// else in a new one. Opening never closes a document, as on macOS.
 pub fn show(path: &str) {
+    if bring_forward(path) {
+        return;
+    }
     if is_blank() {
         open_path(path);
     } else {
@@ -200,7 +260,7 @@ pub fn open_path(path: &str) {
         }
         Err(Problem::NotText) => return problem(&format!("{path} is not a text file.")),
     };
-    *a.path.borrow_mut() = path.into();
+    set_path(path);
     a.format.set(format);
     a.stamp.set(stamp(path));
     set_editor_text(&text);
@@ -237,7 +297,7 @@ fn write_document(path: &str) -> bool {
         problem(&format!("{path} could not be saved. Your text is still here.\n\n{}", error_text(e)));
         return false;
     }
-    *a.path.borrow_mut() = path.into();
+    set_path(path);
     a.stamp.set(stamp(path));
     mark_saved();
     true
@@ -407,7 +467,7 @@ fn recover(file: &str) {
     let Some((path, text)) = recovered(file) else { return };
     let a = app();
     if !path.is_empty() {
-        *a.path.borrow_mut() = path.clone();
+        set_path(&path);
         if let Ok((_, format)) = read(&path).map_err(|_| ()).and_then(|b| decode(&b).map_err(|_| ())) {
             a.format.set(format);
         }

@@ -81,7 +81,7 @@ pub fn encode(text: &str, format: Format) -> Vec<u8> {
     }
 }
 
-/// A 64-bit FNV-1a hash of UTF-16 text, to compare the editor's text with the saved text.
+/// A 64-bit FNV-1a hash of UTF-16 text: the editor's text against the saved text, a file's path between windows.
 pub fn fingerprint(units: &[u16]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in units.iter().flat_map(|u| u.to_le_bytes()) {

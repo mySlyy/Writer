@@ -239,6 +239,7 @@ extern "system" {
     pub fn GetFileSizeEx(h: H, size: *mut i64) -> i32;
     pub fn CloseHandle(h: H) -> i32;
     pub fn GetFileAttributesExW(name: *const u16, level: u32, data: *mut [u32; 9]) -> i32;
+    pub fn GetFullPathNameW(name: *const u16, len: u32, buf: *mut u16, file: *mut *mut u16) -> u32;
     pub fn DeleteFileW(name: *const u16) -> i32;
     pub fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
     pub fn ReplaceFileW(to: *const u16, from: *const u16, backup: *const u16, flags: u32, a: H, b: H) -> i32;
@@ -300,6 +301,11 @@ extern "system" {
     pub fn GetFocus() -> H;
     pub fn GetAncestor(w: H, flags: u32) -> H;
     pub fn SetForegroundWindow(w: H) -> i32;
+    pub fn IsIconic(w: H) -> i32;
+    pub fn FindWindowExW(parent: H, after: H, class: *const u16, title: *const u16) -> H;
+    pub fn SetPropW(w: H, name: *const u16, data: H) -> i32;
+    pub fn GetPropW(w: H, name: *const u16) -> H;
+    pub fn CharUpperBuffW(text: *mut u16, len: u32) -> u32;
     pub fn SetCapture(w: H) -> H;
     pub fn ReleaseCapture() -> i32;
     pub fn LoadCursorW(instance: H, name: *const u16) -> H;
