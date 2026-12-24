@@ -205,6 +205,7 @@ pub fn document(html: &str, look: &Look, picture: &mut dyn FnMut(&str) -> Option
         lists: Vec::new(),
         pre: false,
         pads: (0, 0),
+        row_end: (Frame::Plain, 0),
         size: 22,
         link: None,
         emphasis: false,
@@ -318,6 +319,8 @@ struct Writer<'a> {
     pre: bool,
     /// Padding above and below the open row of a code block: the block's own is on its first and last rows.
     pads: (i32, i32),
+    /// The kind of the last quote or code row and where it ends in `out`.
+    row_end: (Frame, usize),
     /// The open paragraph's font size in half points, for inline code (0.9em).
     size: i32,
     /// Inside a link: its target when it can be opened.
@@ -390,9 +393,16 @@ impl<'a> Writer<'a> {
     /// Opens a paragraph with `pard` properties and `margin` twips above it.
     fn start(&mut self, pard: &str, margin: i32) {
         self.close();
-        let indent = 600 * self.lists.len() as i32;
-        let sb = self.gap.max(margin);
-        self.gap = 0;
+        // A code block's row is indented for its list already.
+        let indent = if self.pre { 0 } else { 600 * self.lists.len() as i32 };
+        self.gap = self.gap.max(margin);
+        // The space above a quote or a code block is outside its bar or shading, as on the macOS page, unless the
+        // row goes on from one of the same kind.
+        let frame = self.frame();
+        if frame != Frame::Plain && self.row_end != (frame, self.out.len()) {
+            self.spacer();
+        }
+        let sb = core::mem::take(&mut self.gap);
         let mut props = format!("\\sb{sb}\\sa0\\sl{}\\slmult0\\li{indent}", 17 * 20);
         props.push_str(pard);
         self.size = 22;
@@ -432,6 +442,7 @@ impl<'a> Writer<'a> {
             left + self.look.width.max(1440) - left.min(self.look.width / 2)
         ));
         self.out.push_str(&format!("\\pard\\intbl{props}{PLAIN}{runs}\\cell\\row\n"));
+        self.row_end = (self.frame(), self.out.len());
     }
 
     /// Empty space before a row (rows have no margins of their own), on the row's page: a heading before a table

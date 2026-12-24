@@ -242,7 +242,8 @@ fn rtf_page() {
         let md = writer::markdown::html(&format!("| Item | A |\n|---|---|\n| Outline | B |\n\n{after}\n"));
         let doc = rtf::document(&md, &look, &mut |_| None);
         assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "{doc}");
-        assert!(doc.contains("B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n\\trowd"), "{doc}");
+        let after = "B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n\\pard\\sb0\\sa0\\sl-225\\slmult0\\keepn\\fs2\\par\n\\trowd";
+        assert!(doc.contains(after), "{doc}");
         assert_eq!(doc.matches("\\row").count(), 3, "{doc}");
     }
     let doc = rtf::document(&format!("<h2>Costs</h2>{table}"), &look, &mut |_| None);
@@ -262,6 +263,17 @@ fn rtf_page() {
         let item = doc.split("\\trowd").find(|row| row.contains("item")).unwrap_or("");
         assert!(doc.contains("\\f1\\fs20 code\\cell") && !item.contains("\\clcbpat5"), "{doc}");
     }
+    // As on the macOS page, the space above a quote or a code block is outside its bar or shading (a row of the
+    // same kind goes on inside it), and code in a list is indented once, by its row.
+    let md = "Text\n\n> q1\n>\n> q2\n\n```\nc\n```\n\n- item\n\n  ```\n  d\n  ```\n";
+    let doc = rtf::document(&writer::markdown::html(md), &look, &mut |_| None);
+    let rows: Vec<&str> = doc.split("\\trowd").skip(1).collect();
+    assert_eq!(rows.len(), 4, "{doc}");
+    let spaced = |row: &str| doc.contains(&format!("\\slmult0\\keepn\\fs2\\par\n\\trowd{row}"));
+    assert!(spaced(rows[0]) && rows[0].contains("\\sb0") && rows[0].contains("q1"), "{doc}");
+    assert!(!spaced(rows[1]) && rows[1].contains("\\sb225") && rows[1].contains("q2"), "{doc}");
+    assert!(spaced(rows[2]) && rows[2].contains("\\sb0") && rows[2].contains(" c\\cell"), "{doc}");
+    assert!(rows[3].contains("\\trleft600") && rows[3].contains("\\li0") && rows[3].contains(" d\\cell"), "{doc}");
     let doc = rtf::document("<pre><code>a</code></pre><blockquote><p>q</p></blockquote>", &look, &mut |_| None);
     assert!(doc.contains("\\trpaddt150\\trpaddb150") && doc.contains("\\trpaddt0\\trpaddb0"), "{doc}");
     // A space after bold or italic text is inside it, where it is as wide: the PDF driver drops a space that starts
@@ -271,7 +283,8 @@ fn rtf_page() {
     let doc = rtf::document("<table><tr><td><strong>a</strong> b</td></tr></table>", &look, &mut |_| None);
     assert!(doc.contains("{\\b a }b\\cell"), "{doc}");
     let doc = rtf::document("<h2>Next steps</h2><p>x</p><blockquote><h3>Q</h3></blockquote>", &look, &mut |_| None);
-    assert_eq!(doc.matches("\\keepn").count(), 1, "a heading stays with the next, except in a quote's row");
+    let spaces = doc.matches("\\slmult0\\keepn\\fs2\\par").count();
+    assert_eq!(doc.matches("\\keepn").count() - spaces, 1, "a heading stays with the next, except in a quote's row");
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
     let doc = rtf::document(&wide, &look, &mut |_| None);
     assert!(doc.contains("\\cellx9000"), "narrowed to the page");
