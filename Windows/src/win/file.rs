@@ -390,11 +390,17 @@ pub fn touched() {
     TOUCHED.store(true, Ordering::Relaxed);
 }
 
+/// A recovery copy: the file, its time and size when the text was read or saved (for Save's check), the text.
+fn record(path: &str, text: &str) -> Vec<u8> {
+    let was = app().stamp.get().map_or(Json::Null, |t| Json::Arr(t.iter().map(|&n| Json::Num(n as f64)).collect()));
+    obj([("path", s(path)), ("stamp", was), ("text", s(text))]).to_line().into_bytes()
+}
+
 /// The recovery copy, when the text changed since the last one.
 pub fn keep() {
     if TOUCHED.swap(false, Ordering::Relaxed) && app().dirty.get() {
-        let record = obj([("path", s(&app().path.borrow())), ("text", s(&markdown()))]);
-        let _ = write_atomic(&recovery_file(&own_id()), record.to_line().as_bytes());
+        let record = record(&app().path.borrow(), &markdown());
+        let _ = write_atomic(&recovery_file(&own_id()), &record);
     }
 }
 
@@ -406,7 +412,9 @@ pub fn emergency() {
         return;
     }
     let text = String::from_utf16_lossy(&editor_text()).replace('\r', "\n");
-    let _ = write_atomic(&recovery_file(&own_id()), obj([("path", s("")), ("text", s(&text))]).to_line().as_bytes());
+    // The file, unless the panic came while it was being changed.
+    let path = app().path.try_borrow().map(|p| p.clone()).unwrap_or_default();
+    let _ = write_atomic(&recovery_file(&own_id()), &record(&path, &text));
 }
 
 /// The window closes: no recovery copy is needed any more (the user saved or chose not to).
@@ -438,7 +446,7 @@ pub fn offer_recovery(window: H) {
     }
     unsafe { FindClose(h) };
     for file in orphans {
-        let Some((path, _)) = recovered(&file) else { continue };
+        let Some((path, _, _)) = recovered(&file) else { continue };
         let name = if path.is_empty() { "an untitled document" } else { &path };
         let question = format!(
             "Slyy Writer found unsaved text from {name}. Open it?\n\nNo discards it, Cancel keeps it for later."
@@ -467,14 +475,17 @@ fn takes_back(path: &str) -> bool {
     !a.dirty.get() && if own.is_empty() { editor_text().is_empty() } else { file_key(&own) == file_key(path) }
 }
 
-fn recovered(file: &str) -> Option<(String, String)> {
+/// A recovery copy's file, the time and size the text was based on, and the text.
+fn recovered(file: &str) -> Option<(String, Option<[u32; 3]>, String)> {
     let v = Json::parse(&String::from_utf8_lossy(&read(file).ok()?))?;
-    Some((v.get("path")?.str()?.into(), v.get("text")?.str()?.into()))
+    let n = |i: usize| Some(v.get("stamp")?.arr().get(i)?.num()? as u32);
+    let was = n(0).zip(n(1)).zip(n(2)).map(|((a, b), c)| [a, b, c]);
+    Some((v.get("path")?.str()?.into(), was, v.get("text")?.str()?.into()))
 }
 
 /// Opens recovered text as unsaved changes to its file (or as untitled text), then takes the copy over.
 fn recover(file: &str) {
-    let Some((path, text)) = recovered(file) else { return };
+    let Some((path, was, text)) = recovered(file) else { return };
     let a = app();
     // Unless this window has the file open already, as it was saved.
     if !path.is_empty() && file_key(&path) != file_key(&a.path.borrow()) {
@@ -482,8 +493,11 @@ fn recover(file: &str) {
         if let Ok((_, format)) = read(&path).map_err(|_| ()).and_then(|b| decode(&b).map_err(|_| ())) {
             a.format.set(format);
         }
-        a.stamp.set(stamp(&path));
         a.saved.set(0); // unknown: the file's text was never in this editor
+    }
+    if !path.is_empty() {
+        // The file as the text knew it: Save asks before replacing what another program changed since.
+        a.stamp.set(was);
     }
     set_editor_text(&text);
     a.dirty.set(true);
