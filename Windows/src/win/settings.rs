@@ -169,33 +169,53 @@ fn create(w: H) {
     add(w, "BUTTON", "Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
     add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 480, 34));
     fill_list(None);
+    show_form();
     // Keys go to a control from the start: the list, where a brand is chosen.
     unsafe { SetFocus(item(LIST)) };
     let status = w as usize;
     net::thread(move || net::post(status, WM_STATUS, assist::status()));
 }
 
-/// The brands, inactive ones marked; `select` selected (and its form shown).
+/// The brands, inactive ones marked, each entry holding its brand's key; `select` selected.
 fn fill_list(select: Option<&str>) {
     let list = item(LIST);
     send(list, LB_RESETCONTENT, 0, 0);
     let store = app().store.borrow();
-    let mut at = None;
-    for (n, b) in store.all.iter().enumerate() {
+    let mut at = usize::MAX;
+    for b in &store.all {
         let name = if b.inactive { format!("{} (switched off)", b.name) } else { b.name.clone() };
-        send(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
+        let n = send(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize) as usize;
+        send(list, LB_SETITEMDATA, n, key(&b.id) as isize);
         if Some(b.id.as_str()) == select {
-            at = Some(n);
+            at = n;
         }
     }
     drop(store);
-    send(list, LB_SETCURSEL, at.unwrap_or(usize::MAX), 0);
-    show_form();
+    send(list, LB_SETCURSEL, at, 0);
+}
+
+/// The store was read again (another window saved brands.json): the list again with the same brand selected, and
+/// the form as typed. A brand deleted elsewhere leaves an empty form.
+pub fn listed() {
+    if !WINDOW.load(Ordering::Relaxed).is_null() {
+        let id = selected().map(|b| b.id);
+        fill_list(id.as_deref());
+        if id.is_none() {
+            show_form();
+        }
+    }
+}
+
+/// A brand's id as a number for its list entry (FNV-1a), so the entry finds its brand by id, also after the store
+/// was read again and the brands moved.
+fn key(id: &str) -> usize {
+    id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) as usize
 }
 
 fn selected() -> Option<Brand> {
-    let n = send(item(LIST), LB_GETCURSEL, 0, 0);
-    app().store.borrow().all.get(usize::try_from(n).ok()?).cloned()
+    let n = usize::try_from(send(item(LIST), LB_GETCURSEL, 0, 0)).ok()?;
+    let key_of_entry = send(item(LIST), LB_GETITEMDATA, n, 0) as usize;
+    app().store.borrow().all.iter().find(|b| key(&b.id) == key_of_entry).cloned()
 }
 
 /// The selected brand in the form, or an empty form that can't be used.
@@ -231,9 +251,12 @@ fn form() -> Option<Brand> {
 
 fn store(brand: Brand) {
     let id = brand.id.clone();
+    // Another window may have saved brands since: only this brand changes in what the file holds now.
+    app::load_brands();
     app().store.borrow_mut().save(brand);
     let result = app::save_brands();
     fill_list(Some(&id));
+    show_form();
     if let Err(e) = result {
         set_text(item(ERROR), &format!("The brands could not be saved: {e}"));
     }
@@ -279,9 +302,11 @@ fn command(id: u16, code: u32) {
         }
         DELETE => {
             if let Some(b) = selected() {
+                app::load_brands(); // as in store(): only this brand goes
                 app().store.borrow_mut().remove(&b.id);
                 let result = app::save_brands();
                 fill_list(None);
+                show_form();
                 if let Err(e) = result {
                     set_text(item(ERROR), &format!("The brands could not be saved: {e}"));
                 }
@@ -344,6 +369,12 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_MOUSEWHEEL => scroll(w, SCROLLED.load(Ordering::Relaxed) - ((wp >> 16) as i16 as i32) * scale(48) / 120),
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
+        WM_ACTIVATE => {
+            if wp & 0xFFFF != 0 {
+                app::reload_brands();
+            }
+            return DefWindowProcW(w, m, wp, lp);
+        }
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(lp as H) as u16;
             let dc = wp as H;

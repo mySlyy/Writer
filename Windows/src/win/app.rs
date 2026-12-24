@@ -453,6 +453,15 @@ pub fn load_brands() -> bool {
     true
 }
 
+/// brands.json again if another window saved it: the brand menu, the page and an open Settings follow.
+pub fn reload_brands() {
+    if load_brands() {
+        fill_brands();
+        changed_look();
+        settings::listed();
+    }
+}
+
 /// Writes brands.json (atomically) and shows the brands again.
 pub fn save_brands() -> Result<(), String> {
     let a = app();
@@ -793,9 +802,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             KillTimer(w, LAYOUT_TIMER);
             page::relayout();
         }
-        WM_ACTIVATE if wp & 0xFFFF != 0 && load_brands() => {
-            fill_brands();
-            changed_look();
+        WM_ACTIVATE => {
+            if wp & 0xFFFF != 0 {
+                reload_brands();
+            }
+            return DefWindowProcW(w, m, wp, lp);
         }
         WM_SETFOCUS => {
             SetFocus(a.editor.get());
