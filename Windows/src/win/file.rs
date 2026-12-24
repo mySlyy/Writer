@@ -436,13 +436,12 @@ pub fn offer_recovery(window: H) {
     unsafe { FindClose(h) };
     for file in orphans {
         let Some((path, _)) = recovered(&file) else { continue };
-        let name = if path.is_empty() { String::from("an untitled document") } else { path };
+        let name = if path.is_empty() { "an untitled document" } else { &path };
         let question = format!(
             "Slyy Writer found unsaved text from {name}. Open it?\n\nNo discards it, Cancel keeps it for later."
         );
         match ask(window, &question, MB_YESNOCANCEL | MB_ICONWARNING) {
-            // Into this window while it holds nothing, else into a new one.
-            IDYES if is_blank() => recover(&file),
+            IDYES if takes_back(&path) => recover(&file),
             IDYES => spawn(&format!("--recover \"{file}\"")),
             IDNO => {
                 remove(&file);
@@ -457,6 +456,14 @@ fn is_blank() -> bool {
     a.path.borrow().is_empty() && !a.dirty.get() && editor_text().is_empty()
 }
 
+/// Whether text recovered for `path` comes back into this window, not a new one: the window holds nothing, or it
+/// has that file open without changes (as when the file is opened again after a crash).
+fn takes_back(path: &str) -> bool {
+    let a = app();
+    let own = a.path.borrow();
+    !a.dirty.get() && if own.is_empty() { editor_text().is_empty() } else { file_key(&own) == file_key(path) }
+}
+
 fn recovered(file: &str) -> Option<(String, String)> {
     let v = Json::parse(&String::from_utf8_lossy(&read(file).ok()?))?;
     Some((v.get("path")?.str()?.into(), v.get("text")?.str()?.into()))
@@ -466,16 +473,17 @@ fn recovered(file: &str) -> Option<(String, String)> {
 fn recover(file: &str) {
     let Some((path, text)) = recovered(file) else { return };
     let a = app();
-    if !path.is_empty() {
+    // Unless this window has the file open already, as it was saved.
+    if !path.is_empty() && file_key(&path) != file_key(&a.path.borrow()) {
         set_path(&path);
         if let Ok((_, format)) = read(&path).map_err(|_| ()).and_then(|b| decode(&b).map_err(|_| ())) {
             a.format.set(format);
         }
         a.stamp.set(stamp(&path));
+        a.saved.set(0); // unknown: the file's text was never in this editor
     }
     set_editor_text(&text);
     a.dirty.set(true);
-    a.saved.set(0); // unknown: the file's text was never in this editor
     touched();
     keep();
     remove(file);
