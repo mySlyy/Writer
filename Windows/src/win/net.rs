@@ -30,13 +30,25 @@ pub fn post<T>(window: usize, message: u32, value: T) {
     }
 }
 
-/// A GET of an http(s) URL: the body of a 2xx answer of at most `limit` bytes, else None.
+fn scheme(url: &str, scheme: &str) -> bool {
+    url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+}
+
+/// https anywhere, plain http only to this machine (no network in between to rewrite a page or a logo). macOS
+/// gives the Mac app the same rule through App Transport Security.
+pub fn allowed(url: &str) -> bool {
+    let host = writer::web::host(url);
+    scheme(url, "https://")
+        || (scheme(url, "http://") && (host == "localhost" || host.starts_with("127.") || host == "[::1]"))
+}
+
+/// A GET of an allowed URL: the body of a 2xx answer of at most `limit` bytes, else None. WinHTTP follows
+/// redirects, but by default never from https to http.
 pub fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
-    let lower = url.to_ascii_lowercase();
-    let secure = lower.starts_with("https://");
-    if !secure && !lower.starts_with("http://") {
+    if !allowed(url) {
         return None;
     }
+    let secure = scheme(url, "https://");
     let rest = &url[if secure { 8 } else { 7 }..];
     let rest = rest.split('#').next().unwrap_or("");
     let split = rest.find(['/', '?']).unwrap_or(rest.len());
@@ -169,19 +181,26 @@ pub fn pixels(bytes: &[u8]) -> Option<Vec<u32>> {
     .flatten()
 }
 
-/// The website as WriterKit's WebsiteColours reads it.
-struct Web;
+/// The website as WriterKit's WebsiteColours reads it. An https page's stylesheets, scripts and logo must be
+/// https too, so a page on the web cannot point Writer at this machine.
+struct Web(bool);
+
+impl Web {
+    fn get(&self, url: &str, limit: usize) -> Option<Vec<u8>> {
+        (!self.0 || scheme(url, "https://")).then(|| fetch(url, limit))?
+    }
+}
 
 impl writer::web::Site for Web {
     fn fetch(&mut self, url: &str) -> Option<String> {
-        fetch(url, 4 << 20).map(|b| String::from_utf8_lossy(&b).into_owned())
+        self.get(url, 4 << 20).map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 
     fn pixels(&mut self, url: &str) -> Option<Vec<u32>> {
-        pixels(&fetch(url, 8 << 20)?)
+        pixels(&self.get(url, 8 << 20)?)
     }
 }
 
 pub fn website_colours(url: &str) -> Option<[String; 3]> {
-    writer::web::colours(&mut Web, url)
+    writer::web::colours(&mut Web(scheme(url, "https://")), url)
 }

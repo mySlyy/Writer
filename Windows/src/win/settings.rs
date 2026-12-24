@@ -252,6 +252,9 @@ fn command(id: u16, code: u32) {
         }
         REFRESH => {
             let Some(url) = website() else { return };
+            if !net::allowed(&url) {
+                return set_text(item(ERROR), "Writer reads websites over https only.");
+            }
             set_text(item(REFRESH), "Refreshing...");
             set_text(item(ERROR), "");
             update_refresh();
