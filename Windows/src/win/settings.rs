@@ -40,7 +40,7 @@ pub fn show() {
         unsafe { SetForegroundWindow(open) };
         return;
     }
-    let mut r = Rect { left: 0, top: 0, right: scale(720), bottom: scale(HEIGHT) };
+    let mut r = Rect { left: 0, top: 0, right: scale(840), bottom: scale(HEIGHT) };
     let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
         let (main_window, dpi) = (app().window.get(), GetDpiForWindow(app().window.get()));
@@ -116,7 +116,7 @@ fn create(w: H) {
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
     add(w, "BUTTON", "O&pen .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
-    add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 540, 20));
+    add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 660, 20));
     // Alt and the underlined letter of a label go to its field (or the list), as in any Windows dialog.
     heading(w, "&Brands", (16, 110, 200, 20));
     add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 428));
@@ -140,14 +140,14 @@ fn create(w: H) {
     };
     for (n, (text, y)) in labels.iter().zip(rows).enumerate() {
         label(text, y);
-        let width = if (2..5).contains(&n) { 100 } else { 360 };
+        let width = if (2..5).contains(&n) { 100 } else { 480 };
         add(w, "EDIT", "", ES_AUTOHSCROLL | tab, FIELDS[n], (340, y, width, 24));
         if (2..5).contains(&n) {
             add(w, "STATIC", "", SS_NOTIFY, SWATCHES[n - 2], (448, y + 2, 20, 20));
         }
         if n == 1 {
             // Next in the Tab order after the website it reads.
-            add(w, "BUTTON", "Refresh Colo&urs from Website", tab, REFRESH, (460, 200, 240, 28));
+            add(w, "BUTTON", "Refresh Colo&urs from Website", tab, REFRESH, (580, 200, 240, 28));
         }
     }
     label("Foote&r", 428);
@@ -155,13 +155,13 @@ fn create(w: H) {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
         // A label of no size names each box for screen readers, as on macOS.
         add(w, "STATIC", ["Footer, left", "Footer, middle", "Footer, right"][n], 0, 0, (340, 428, 0, 0));
-        add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 122, 428, 116, 84));
+        add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 162, 428, 156, 84));
     }
-    add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 360, 20));
-    add(w, "BUTTON", "Ac&tive (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 360, 22));
+    add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 480, 20));
+    add(w, "BUTTON", "Ac&tive (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 480, 22));
     add(w, "BUTTON", "&Delete Brand", tab, DELETE, (340, 572, 120, 28));
-    add(w, "BUTTON", "&Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
-    add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 480, 34));
+    add(w, "BUTTON", "&Save", BS_DEFPUSHBUTTON | tab, SAVE, (700, 572, 120, 28));
+    add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 600, 34));
     for line in [HAVEN, ERROR] {
         app::live_region(item(line), true);
     }
@@ -389,6 +389,10 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(lp as H) as u16;
+            // A switched-off field keeps Windows' grey; the footer boxes would otherwise take the labels' white.
+            if FIELDS.contains(&id) {
+                return DefWindowProcW(w, m, wp, lp);
+            }
             let dc = wp as H;
             let brush = label_colours(dc);
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
