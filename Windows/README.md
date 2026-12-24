@@ -1,7 +1,7 @@
 # Slyy Writer for Windows
 
 A native Win32 build of Slyy Writer: the same Markdown editor, branded preview and PDF export as the macOS app, in
-one executable of about 240 KB with nothing else to install.
+one executable of about 220 KB with nothing else to install.
 
 ## Build
 
@@ -18,12 +18,15 @@ The program is `target\release\Writer.exe`. For the brand fonts (Hanken Grotesk,
 
 ## Package
 
-```n.\package.ps1
-```n
+```
+.\package.ps1
+```
+
 builds `target\package\SlyyWriter-<version>-windows-x64.zip` with Writer.exe, the fonts and their licences (SIL Open
 Font License 1.1), the MIT licence and the read-me for users (`package\README.txt`), and `SHA256SUMS.txt` beside it.
-The same Writer.exe gives the same zip. `.github/workflows/windows.yml` runs rustfmt, clippy, the tests and the package,
-and fails when Writer.exe grows past 250 KB.
+The same Writer.exe gives the same zip; outside a git checkout, set `SOURCE_DATE_EPOCH` to date it.
+`.github/workflows/windows.yml` runs rustfmt, clippy, the tests (release and debug) and the package, and fails when
+Writer.exe grows past 250 KB.
 
 ## Layout
 
@@ -34,5 +37,6 @@ and fails when Writer.exe grows past 250 KB.
 
 ## Haven
 
-The Haven menu talks to a Slyy Haven on this computer over its named pipe (`haven.v1`). Writer holds no model keys
-and calls no model itself. Without Haven everything else works.
+The Haven menu talks to a Slyy Haven on this computer over its named pipe, `\\.\pipe\slyy-haven-<user SID>` or
+the pipe in `HAVEN_SOCKET`, with the `haven.v1` messages. Writer holds no model keys and calls no model itself.
+Without Haven everything else works.

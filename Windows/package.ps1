@@ -12,9 +12,10 @@ if (-not $NoBuild) {
         if ($LASTEXITCODE) { throw 'cargo build failed' }
     } finally { Pop-Location }
 }
-# Only now: Windows PowerShell would stop at cargo's progress lines, which go to stderr.
-$ErrorActionPreference = 'Stop'
 $epoch = if ($env:SOURCE_DATE_EPOCH) { $env:SOURCE_DATE_EPOCH } else { git -C $here log -1 --format=%ct }
+if (-not $epoch) { throw 'No date for the zip: package a git checkout, or set SOURCE_DATE_EPOCH.' }
+# Only now: Windows PowerShell would stop at cargo's progress lines and git's errors, which go to stderr.
+$ErrorActionPreference = 'Stop'
 $time = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
 
 # In the zip as "Slyy Writer\...", from these files; text files are marked.
@@ -38,6 +39,7 @@ $zip = "$out\SlyyWriter-$version-windows-x64.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
 $unpacked = 0
 $stream = [IO.File]::Open($zip, [IO.FileMode]::CreateNew)
+$done = $false
 try {
     $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -54,13 +56,19 @@ try {
             $unpacked += $bytes.Length
         }
     } finally { $archive.Dispose() }
-} finally { $stream.Dispose() }
+    $done = $true
+} finally {
+    $stream.Dispose()
+    # No half-written zip is left to be mistaken for a package.
+    if (-not $done) { Remove-Item -LiteralPath $zip }
+}
 
 $exe = Get-Item -LiteralPath "$here\target\release\Writer.exe"
 $sums = foreach ($f in @((Get-Item -LiteralPath $zip), $exe)) {
     '{0}  {1}' -f (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower(), $f.Name
 }
-[IO.File]::WriteAllText("$out\SHA256SUMS.txt", ($sums -join "`r`n") + "`r`n")
+# LF line ends, which sha256sum -c needs; Get-FileHash reads either.
+[IO.File]::WriteAllText("$out\SHA256SUMS.txt", ($sums -join "`n") + "`n")
 '{0}: {1:N0} B ({2} files, {3:N0} B unpacked); Writer.exe {4:N0} B' -f (Split-Path $zip -Leaf), (Get-Item $zip).Length,
     $items.Count, $unpacked, $exe.Length
 $sums
