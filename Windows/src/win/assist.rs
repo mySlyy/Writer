@@ -397,8 +397,9 @@ impl Pipe {
         }
     }
 
-    /// The next line from Haven; `poll` runs every 20 ms while waiting (to send a cancel).
-    fn next(&mut self, poll: &mut dyn FnMut(&Pipe)) -> Result<Event, String> {
+    /// The next line from Haven; `poll` runs every 20 ms while waiting (to send a cancel), and true from it ends the
+    /// wait with `Other`.
+    fn next(&mut self, poll: &mut dyn FnMut(&Pipe) -> bool) -> Result<Event, String> {
         let mut idle = 0u32;
         loop {
             if let Some(end) = self.pending.iter().position(|&b| b == b'\n') {
@@ -411,7 +412,9 @@ impl Pipe {
                 return Err("Slyy Haven closed the connection.".into());
             }
             if available == 0 {
-                poll(self);
+                if poll(self) {
+                    return Ok(Event::Other);
+                }
                 idle += 20;
                 if idle > 600_000 {
                     return Err("Slyy Haven stopped answering.".into());
@@ -433,7 +436,7 @@ impl Pipe {
     }
 
     /// The answer to request `id` (notifications before it are passed to `other`).
-    fn answer(&mut self, id: i64, other: &mut Vec<Event>, poll: &mut dyn FnMut(&Pipe)) -> Result<Json, String> {
+    fn answer(&mut self, id: i64, other: &mut Vec<Event>, poll: &mut dyn FnMut(&Pipe) -> bool) -> Result<Json, String> {
         loop {
             match self.next(poll)? {
                 Event::Reply(n, reply) if n == id => {
@@ -446,7 +449,7 @@ impl Pipe {
 
     fn hello(&mut self) -> Result<Json, String> {
         self.send(1, "haven/initialize", haven::initialize(VERSION))?;
-        let hello = self.answer(1, &mut Vec::new(), &mut |_| {})?;
+        let hello = self.answer(1, &mut Vec::new(), &mut |_| false)?;
         match hello.get("protocol").and_then(Json::str) {
             Some(protocol) if haven::compatible(protocol) => Ok(hello),
             _ => Err(haven::explain(-32001, "")),
@@ -478,7 +481,7 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
     pipe.hello()?;
     let mut early = Vec::new();
     pipe.send(2, "grants/request", haven::grant())?;
-    let grant = pipe.answer(2, &mut early, &mut |_| {})?;
+    let grant = pipe.answer(2, &mut early, &mut |_| false)?;
     if grant.get("status").and_then(Json::str) == Some("pending") {
         let request = grant.get("request_id").and_then(Json::str).unwrap_or("").to_string();
         tell(Update::Status("Waiting for you to allow Writer in Slyy Haven...".into()));
@@ -486,7 +489,9 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
             if stop.load(Ordering::Relaxed) {
                 return Ok(Some("cancelled".into()));
             }
-            let event = if early.is_empty() { pipe.next(&mut |_| {})? } else { early.remove(0) };
+            // Stop ends the wait at once; the request stays in Haven for the user to decide later.
+            let event =
+                if early.is_empty() { pipe.next(&mut |_| stop.load(Ordering::Relaxed))? } else { early.remove(0) };
             if let Event::Decided { request: r, allowed } = event {
                 if r == request {
                     break allowed;
@@ -499,7 +504,7 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
     }
     tell(Update::Status("Writing...".into()));
     pipe.send(3, "chat/stream", haven::revise(text, instruction))?;
-    let reply = pipe.answer(3, &mut early, &mut |_| {})?;
+    let reply = pipe.answer(3, &mut early, &mut |_| false)?;
     let stream = reply.get("stream_id").and_then(Json::str).unwrap_or("").to_string();
     // Stop sends chat/cancel once; Haven then finishes the stream with "cancelled".
     let mut cancel_sent = false;
@@ -508,6 +513,7 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
             cancel_sent = true;
             let _ = p.send(4, "chat/cancel", haven::cancel(&stream));
         }
+        false
     };
     loop {
         let event = if early.is_empty() { pipe.next(&mut cancel)? } else { early.remove(0) };
