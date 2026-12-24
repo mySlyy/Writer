@@ -46,10 +46,10 @@ pub fn show() {
     unsafe {
         let (main_window, dpi) = (app().window.get(), GetDpiForWindow(app().window.get()));
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
+        // On the screen beside the main window; when it is too short, as tall as it is, and the form scrolls.
         let (mut main, mut screen) = (Rect::default(), MonitorInfo { size: 40, ..Default::default() });
         GetWindowRect(main_window, &mut main);
         GetMonitorInfoW(MonitorFromWindow(main_window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
-                                                                         // On the screen beside the main window; when it is too short, as tall as it is, and the form scrolls.
         let work = screen.work;
         let height = (r.bottom - r.top).min(work.bottom - work.top);
         if height < r.bottom - r.top {
