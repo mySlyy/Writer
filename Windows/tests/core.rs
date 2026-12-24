@@ -257,7 +257,10 @@ fn rtf_page() {
         let md = writer::markdown::html(&format!("| Item | A |\n|---|---|\n| Outline | B |\n\n{after}\n"));
         let doc = rtf::document(&md, &look, &mut |_| None);
         assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "{doc}");
-        let after = "B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n\\pard\\sb0\\sa0\\sl-225\\slmult0\\keepn\\fs2\\par\n\\trowd";
+        let after = concat!(
+            "B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n",
+            "\\pard\\sb0\\sa0\\sl-225\\slmult0\\keepn\\fs2\\par\n\\trowd"
+        );
         assert!(doc.contains(after), "{doc}");
         assert_eq!(doc.matches("\\row").count(), 3, "{doc}");
     }
