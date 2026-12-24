@@ -152,6 +152,8 @@ fn create(w: H) {
     add(w, "STATIC", "Footer", 0, 0, (222, 432, 116, 20));
     for (n, align) in [0, ES_CENTER, ES_RIGHT].iter().enumerate() {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
+        // A label of no size names each box for screen readers, as on macOS.
+        add(w, "STATIC", ["Footer, left", "Footer, middle", "Footer, right"][n], 0, 0, (340, 428, 0, 0));
         add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 122, 428, 116, 84));
     }
     add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 360, 20));
