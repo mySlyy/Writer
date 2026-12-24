@@ -85,7 +85,6 @@ pub fn data_url(url: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// %XX escapes decoded (a file name in a Markdown link: "my%20logo.png").
 /// Where a picture's `src` is on disk: beside the document in `dir`, or a full drive path. None for a server share,
 /// a device path or anything else with a colon: opening \\server\share sends this user's Windows credentials to that
 /// server, so a document must not be able to name one.
@@ -98,6 +97,7 @@ pub fn picture_path(src: &str, dir: &str) -> Option<String> {
     (!path.starts_with('\\') && !path.contains(':')).then(|| format!("{dir}\\{path}"))
 }
 
+/// %XX escapes decoded (a file name in a Markdown link: "my%20logo.png").
 pub fn percent_decoded(s: &str) -> String {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::new(), 0);
@@ -333,6 +333,10 @@ impl<'a> Writer<'a> {
     }
 
     fn text(&mut self, t: &str) {
+        // In a table the line ends between its tags are not text: a cell's text has none.
+        if self.in_table && t.contains('\n') {
+            return;
+        }
         if !self.in_table && self.para.is_none() {
             if t.trim().is_empty() {
                 return;
@@ -649,6 +653,8 @@ impl<'a> Writer<'a> {
             }
             self.out.push_str("\\row\n");
         }
+        // Rows that follow (a quote, a code block) are not the table's: page.rs would repeat its header above them.
+        self.out.push_str("\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n");
         self.margin(225);
     }
 

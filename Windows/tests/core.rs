@@ -235,6 +235,15 @@ fn rtf_page() {
     let cells: Vec<&str> = doc.split("\\pard\\intbl").skip(1).collect();
     assert!(cells[0].contains("\\keepn") && cells[1].contains("\\keepn"), "the header row stays with the next");
     assert!(!cells[2].contains("\\keepn") && !cells[3].contains("\\keepn"));
+    // As markdown.rs writes a table: the line ends between its tags are not text (no wider column, no blank
+    // paragraph after it), and a quote or code block right after it is not one of its rows.
+    for after in ["> q", "```\nq\n```"] {
+        let md = writer::markdown::html(&format!("| Item | A |\n|---|---|\n| Outline | B |\n\n{after}\n"));
+        let doc = rtf::document(&md, &look, &mut |_| None);
+        assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "{doc}");
+        assert!(doc.contains("B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n\\trowd"), "{doc}");
+        assert_eq!(doc.matches("\\row").count(), 3, "{doc}");
+    }
     let doc = rtf::document("<h2>Next steps</h2><p>x</p><blockquote><h3>Q</h3></blockquote>", &look, &mut |_| None);
     assert_eq!(doc.matches("\\keepn").count(), 1, "a heading stays with the next, except in a quote's row");
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
