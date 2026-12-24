@@ -63,11 +63,20 @@ pub fn read(path: &str) -> Result<Vec<u8>, u32> {
 }
 
 /// Writes a new file beside the old one, flushes it to disk, then puts it in the old one's place (keeping that
-/// one's attributes and permissions): a failure at any point leaves the old file as it was.
+/// one's attributes and permissions): a failure at any point leaves the old file as it was, or, where ReplaceFileW
+/// failed after taking it away (ERROR_UNABLE_TO_MOVE_REPLACEMENT), the new one beside it.
 pub fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), u32> {
-    let temp = format!("{path}.{}.tmp", unsafe { GetCurrentProcessId() });
-    let (target, temp_w) = (wide(path), wide(&temp));
-    let h = unsafe { CreateFileW(temp_w.as_ptr(), GENERIC_WRITE, 0, null_mut(), 2, 0x80, null_mut()) };
+    // A file of its own (CREATE_NEW, else the next name): one someone left under the name in a shared folder would
+    // stay theirs.
+    let (target, pid, mut n) = (wide(path), unsafe { GetCurrentProcessId() }, 0);
+    let (temp_w, h) = loop {
+        let temp_w = wide(&format!("{path}.{pid}-{n}.tmp"));
+        let h = unsafe { CreateFileW(temp_w.as_ptr(), GENERIC_WRITE, 0, null_mut(), 1, 0x80, null_mut()) };
+        n += 1;
+        if h != INVALID || n == 100 || unsafe { GetLastError() } != 80 {
+            break (temp_w, h); // 80: ERROR_FILE_EXISTS
+        }
+    };
     if h == INVALID {
         return Err(unsafe { GetLastError() });
     }
@@ -84,7 +93,9 @@ pub fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), u32> {
         return Ok(());
     }
     let error = if wrote { unsafe { GetLastError() } } else { error };
-    unsafe { DeleteFileW(temp_w.as_ptr()) };
+    if !wrote || stamp(path).is_some() {
+        unsafe { DeleteFileW(temp_w.as_ptr()) };
+    }
     Err(error)
 }
 
