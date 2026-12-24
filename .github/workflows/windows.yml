@@ -23,7 +23,8 @@ permissions:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces a pull request's run; every push to main keeps its own.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -47,6 +48,10 @@ jobs:
 
       - name: Tests
         run: cargo test --release --locked
+
+      # Debug as well: overflow checks and unoptimised stack frames catch what the release build hides.
+      - name: Tests (debug)
+        run: cargo test --locked
 
       - name: Build
         run: cargo build --release --locked
