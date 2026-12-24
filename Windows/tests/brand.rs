@@ -1,0 +1,188 @@
+//! WriterKit's BrandTests on the same fixtures: website colours, the brand store, the page's header and footer.
+
+use writer::brand::{footer_html, header_html, new_id, readable, safe_colour, safe_font, Brand, BrandStore};
+use writer::web::{self, Site};
+
+const HOME: &str = r##"<html><head><title>ACME Tools | Home</title><meta name="theme-color" content="#d1002a">
+<link rel="stylesheet" href="/main.css"><link rel="apple-touch-icon" href="/touch.png">
+<link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;700&display=swap" rel="stylesheet">
+</head><body><img class="site-logo" src="img/acme.png" alt="ACME"></body></html>"##;
+const CSS: &str = "body { font-family: Arial, sans-serif; color: #222; }
+a { color: #0055aa; } .btn { background: rgb(0, 85, 170); } h1 { color: #222; } .x { color: #fafafa; }";
+const SITE: &str = "https://acme.example/";
+
+/// Fixture pages by URL; every fetch is recorded.
+struct Fixture {
+    pages: Vec<(&'static str, String)>,
+    logo: Option<(&'static str, Vec<u32>)>,
+    fetched: Vec<String>,
+}
+
+impl Site for Fixture {
+    fn fetch(&mut self, url: &str) -> Option<String> {
+        self.fetched.push(url.into());
+        self.pages.iter().find(|p| p.0 == url).map(|p| p.1.clone())
+    }
+
+    fn pixels(&mut self, url: &str) -> Option<Vec<u32>> {
+        let (expected, pixels) = self.logo.clone()?;
+        assert_eq!(url, expected);
+        Some(pixels)
+    }
+}
+
+fn acme(logo: Option<Vec<u32>>) -> Fixture {
+    let pages = vec![(SITE, HOME.into()), ("https://acme.example/main.css", CSS.into())];
+    Fixture { pages, logo: logo.map(|p| ("https://acme.example/img/acme.png", p)), fetched: vec![] }
+}
+
+fn px(rgb: u32, n: usize) -> Vec<u32> {
+    vec![rgb << 8 | 0xFF; n]
+}
+
+#[test]
+fn website_colours() {
+    let mut site = acme(None);
+    assert_eq!(web::colours(&mut site, SITE).unwrap(), ["#D1002A", "#0055AA", "#222222"]);
+    assert_eq!(site.fetched, [SITE, "https://acme.example/main.css"]);
+}
+
+#[test]
+fn colours_come_from_the_logo() {
+    let mut logo = [px(0x284E5F, 60), px(0xEE5564, 30), px(0xFFFFFF, 5), px(0x2A505F, 3)].concat();
+    logo.extend(px(0x808080, 1).into_iter().chain(px(0x00FF00, 1)));
+    logo.push(0xFF000000);
+    assert_eq!(web::logo_colours(&logo), ["#284E5F", "#EE5564"], "merged, white/grey/rare/clear out");
+    assert_eq!(web::colours(&mut acme(Some(logo)), SITE).unwrap(), ["#284E5F", "#EE5564", "#222222"]);
+    let mut unreadable = acme(None);
+    unreadable.logo = None;
+    assert_eq!(web::colours(&mut unreadable, SITE).unwrap()[0], "#D1002A", "an unreadable logo falls back to the CSS");
+}
+
+#[test]
+fn svg_logo_and_social_colours() {
+    let page = r##"<meta name="theme-color" content="#ffffff"><img id="logo" src="/logo.svg">"##;
+    let css = ".in { color: #0A66C2 } .in2 { color: #0a66c2 } .cta { color: #7c3aed } p { color: #0f172a }";
+    let svg = r##"<svg><path fill="#2b3bff"/><path fill="#2B3BFF"/><circle fill="#fff"/><path fill="#EE5564"/></svg>"##;
+    let pages = vec![(SITE, format!("{page}<style>{css}</style>")), ("https://acme.example/logo.svg", svg.into())];
+    let mut site = Fixture { pages, logo: None, fetched: vec![] };
+    assert_eq!(web::colours(&mut site, SITE).unwrap(), ["#2B3BFF", "#EE5564", "#0F172A"]);
+    let from_css = web::css_colours(css, page).unwrap();
+    assert_eq!([&from_css[0], &from_css[1]], ["#7C3AED", "#7C3AED"], "no white primary, no LinkedIn blue");
+}
+
+#[test]
+fn logo_named_in_script() {
+    let page = concat!(
+        r##"<meta name="theme-color" content="#7c3aed"><script type="module" src="/assets/app.js"></script>"##,
+        r#"<script src="https://stats.example/s.js"></script>"#
+    );
+    let script = r#"x({src:"https://cdn.example/u/1/acme-horizontal-logo.png",alt:"logo"})"#;
+    let pages = vec![(SITE, page.into()), ("https://acme.example/assets/app.js", script.into())];
+    let pixels = [vec![0xC84770FF; 50], vec![0x111111FF; 10]].concat();
+    let mut site =
+        Fixture { pages, logo: Some(("https://cdn.example/u/1/acme-horizontal-logo.png", pixels)), fetched: vec![] };
+    assert_eq!(web::colours(&mut site, SITE).unwrap()[0], "#C84770");
+    assert!(!site.fetched.iter().any(|u| u == "https://stats.example/s.js"));
+}
+
+#[test]
+fn fallbacks() {
+    let touch = web::logo(r#"<link rel="apple-touch-icon" href="/t.png">"#, SITE, "");
+    assert_eq!(touch.as_deref(), Some("https://acme.example/t.png"));
+    assert_eq!(web::css_colours("color: #333; background: #fff", ""), None);
+}
+
+#[test]
+fn urls() {
+    assert_eq!(web::resolve("https://a.example/x/y.html", "../z.png").as_deref(), Some("https://a.example/z.png"));
+    assert_eq!(
+        web::resolve("https://a.example/x/", "//cdn.example/l.png").as_deref(),
+        Some("https://cdn.example/l.png")
+    );
+    assert_eq!(web::resolve("https://a.example/", "javascript:alert(1)"), None, "only http and https are fetched");
+    assert_eq!(web::resolve("https://a.example/", "file:///C:/Windows/win.ini"), None);
+    assert_eq!(web::host("https://user@A.example:8443/p"), "a.example");
+}
+
+#[test]
+fn store_keeps_brands() {
+    let mut store = BrandStore::default();
+    assert_eq!(store.usable_brand(""), None, "no brand: a plain page");
+    let mut brand = Brand::new(&new_id([7; 16]), "ACME", "#D1002A", "#0055AA");
+    let other = Brand::new(&new_id([9; 16]), "Other", "#000000", "#000000");
+    store.save(brand.clone());
+    store.save(other.clone());
+    assert_eq!(BrandStore::parse(&store.to_json()).all, [brand.clone(), other.clone()]);
+    assert_eq!(store.usable_brand("gone").map(|b| &b.id), Some(&brand.id), "a deleted default falls back to the first");
+    brand.inactive = true;
+    store.save(brand.clone());
+    let reread = BrandStore::parse(&store.to_json());
+    assert_eq!(reread.usable().map(|b| &b.id).collect::<Vec<_>>(), [&other.id], "switched off: kept, not offered");
+    assert_eq!(store.usable_brand(&brand.id).map(|b| &b.id), Some(&other.id), "a switched-off default falls back");
+    store.remove(&brand.id);
+    assert_eq!(BrandStore::parse(&store.to_json()).all, [other]);
+    assert_eq!(BrandStore::parse("not json").all, [], "an unreadable file is no brands");
+}
+
+/// brands.json as the macOS app writes it (JSONEncoder, pretty printed, sorted keys) reads the same here.
+#[test]
+fn reads_the_mac_file() {
+    let mac = r##"[
+  {
+    "bodyFont" : "Hanken Grotesk",
+    "footerLines" : [
+      "ACME GmbH · Hauptstraße 1"
+    ],
+    "id" : "6E0B1C2A-3D4E-4F50-8A6B-7C8D9E0F1A2B",
+    "ink" : "#1A1A1A",
+    "logoURL" : "https:\/\/acme.example\/logo.png",
+    "monoFont" : "",
+    "name" : "ACME",
+    "primary" : "#D1002A",
+    "secondary" : "#0055AA",
+    "website" : "https:\/\/acme.example"
+  }
+]"##;
+    let store = BrandStore::parse(mac);
+    assert_eq!(store.all[0].logo_url, "https://acme.example/logo.png");
+    assert_eq!(store.all[0].footer_lines, ["ACME GmbH · Hauptstraße 1"]);
+    assert_eq!(store.to_json(), mac.replace("\\/", "/"), "written back the same, slashes unescaped");
+}
+
+#[test]
+fn page_template() {
+    let mut acme = Brand::new("1", "ACME", "#0077B5", "#005A8C");
+    acme.logo_url = "https://acme.example/logo.webp".into();
+    acme.footer_lines = vec!["ACME GmbH · Hauptstraße 1, 10115 Berlin".into(), "Telefon: +49 30 123456".into()];
+    assert!(header_html(&acme).contains("<img src=\"https://acme.example/logo.webp\""));
+    assert!(footer_html(&acme).contains("<div>ACME GmbH · Hauptstraße 1, 10115 Berlin<br>Telefon: +49 30 123456</div>"));
+    let mut parts = acme.clone();
+    let [left, _, right] = parts.footer_columns();
+    parts.set_footer_columns([left.clone(), vec!["".into(), "Mitte".into()], right]);
+    assert!(footer_html(&parts).ends_with("<div>Mitte</div><div>1/1</div></footer>"), "n/N by default");
+    parts.footer_right = Some(vec!["a<b".into(), "Page n/N".into()]);
+    assert!(footer_html(&parts).ends_with("<div>Mitte</div><div>a&lt;b<br>Page 1/1</div></footer>"));
+    assert_eq!(parts.footer_parts(2, 3)[2], ["a<b", "Page 2/3"]);
+    let evil = Brand::new("2", "<b>", "red;}", "#123456");
+    assert_eq!(safe_colour(&evil.primary, (0x1A, 0x1A, 0x1A)), (0x1A, 0x1A, 0x1A));
+    assert_eq!(safe_font("X');}"), "X");
+    assert!(header_html(&evil).contains("<span>&lt;b&gt;</span>"));
+}
+
+#[test]
+fn template_and_ids() {
+    let t = Brand::template();
+    assert_eq!([&t.name, &t.primary, &t.secondary, &t.ink], ["New Brand", "#1F5F6B", "#2B3BFF", "#0A0A0A"]);
+    assert_eq!([&t.body_font, &t.mono_font], ["Hanken Grotesk", "Martian Mono"]);
+    let id = new_id([0xAB; 16]);
+    assert_eq!(id, "ABABABAB-ABAB-4BAB-ABAB-ABABABABABAB");
+}
+
+/// MarkdownEditor.swift's toning: dark brand colours lightened on a dark editor, light ones darkened on a light one.
+#[test]
+fn readable_colours() {
+    assert_eq!(readable((0x1F, 0x5F, 0x6B), true), (0x8F, 0xAF, 0xB5));
+    assert_eq!(readable((0x1F, 0x5F, 0x6B), false), (0x1F, 0x5F, 0x6B));
+    assert_eq!(readable((0xFF, 0xEE, 0x00), false), (0x99, 0x8F, 0x00));
+}

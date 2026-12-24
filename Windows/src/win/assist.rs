@@ -1,0 +1,527 @@
+//! "Revise with Haven": the selection (or the whole document) and an instruction go to Slyy Haven over its named
+//! pipe; Haven asks the user for a grant, slyyd runs the model the company configured, and the revision streams
+//! back. Writer holds no model credentials and calls no provider. Nothing changes until the user picks Replace,
+//! which is one undoable edit. Without Haven, Writer works as before and says why it can't revise.
+
+use super::app::{app, editor_text, instance, scale, VERSION};
+use super::{file, net, sys::*};
+use alloc::{
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    sync::Arc,
+    vec::Vec,
+};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use writer::haven::{self, Event};
+use writer::json::Json;
+
+const INSTRUCTION: u16 = 200;
+const REVISE: u16 = IDOK as u16;
+const STOP: u16 = IDCANCEL as u16;
+const STATUS: u16 = 201;
+const RESULT: u16 = 202;
+const REPLACE: u16 = 203;
+const WM_UPDATE: u32 = WM_APP + 4;
+
+/// What the worker tells the window.
+enum Update {
+    Status(String),
+    Text(String),
+    Done(Option<String>),
+    Failed(String),
+}
+
+/// The window's state: the text being revised (and where), the worker's stop flag, the answer so far.
+struct Job {
+    range: Range,
+    original: String,
+    stop: Arc<AtomicBool>,
+    answer: String,
+    busy: bool,
+}
+
+static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
+static JOB: AtomicPtr<Job> = AtomicPtr::new(null_mut());
+
+fn job() -> Option<&'static mut Job> {
+    unsafe { JOB.load(Ordering::Relaxed).as_mut() }
+}
+
+pub const CLASS: &str = "SlyyWriterHaven";
+
+/// Opens the window for the current selection, or the whole document when nothing is selected.
+pub fn show() {
+    let open = WINDOW.load(Ordering::Relaxed);
+    if !open.is_null() {
+        unsafe { SetForegroundWindow(open) };
+        return;
+    }
+    let ed = app().editor.get();
+    let mut range = Range::default();
+    send(ed, EM_EXGETSEL, 0, &mut range as *mut Range as isize);
+    if range.min == range.max {
+        range = Range { min: 0, max: editor_text().len() as i32 };
+    }
+    let original = file::editor_slice(range.min as usize, range.max as usize);
+    let state =
+        Box::new(Job { range, original, stop: Arc::new(AtomicBool::new(false)), answer: String::new(), busy: false });
+    JOB.store(Box::into_raw(state), Ordering::Relaxed);
+    let mut r = Rect { left: 0, top: 0, right: scale(560), bottom: scale(440) };
+    let style = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME;
+    unsafe {
+        AdjustWindowRectExForDpi(&mut r, style, 0, 0, GetDpiForWindow(app().window.get()));
+        let mut main = Rect::default();
+        GetWindowRect(app().window.get(), &mut main);
+        let (x, y) = (main.left + scale(60), main.top + scale(60));
+        let (class, title) = (wide(CLASS), wide("Revise with Haven"));
+        let w = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            style,
+            x,
+            y,
+            r.right - r.left,
+            r.bottom - r.top,
+            app().window.get(),
+            null_mut(),
+            instance(),
+            null_mut(),
+        );
+        ShowWindow(w, 1);
+    }
+}
+
+fn item(id: u16) -> H {
+    unsafe { GetDlgItem(WINDOW.load(Ordering::Relaxed), id as i32) }
+}
+
+fn create(w: H) {
+    WINDOW.store(w, Ordering::Relaxed);
+    let mut lf = [0u8; 92];
+    let font = unsafe {
+        SystemParametersInfoForDpi(0x1F, 92, lf.as_mut_ptr().cast(), 0, GetDpiForWindow(w));
+        CreateFontIndirectW(&lf)
+    };
+    let add = |class: &str, text: &str, style: u32, id: u16| {
+        let ex = if class == "EDIT" { WS_EX_CLIENTEDGE } else { 0 };
+        let c = unsafe {
+            CreateWindowExW(
+                ex,
+                wide(class).as_ptr(),
+                wide(text).as_ptr(),
+                WS_CHILD | WS_VISIBLE | style,
+                0,
+                0,
+                0,
+                0,
+                w,
+                id as usize as H,
+                instance(),
+                null_mut(),
+            )
+        };
+        send(c, WM_SETFONT, font as usize, 0);
+    };
+    let whole = job().is_some_and(|j| j.range.min == 0 && j.range.max as usize == editor_text().len());
+    let what = if whole { "the whole document" } else { "the selected text" };
+    add("STATIC", &format!("What should change in {what}?"), 0, 0);
+    add("EDIT", "", ES_AUTOHSCROLL | WS_TABSTOP, INSTRUCTION);
+    add("BUTTON", "Revise", BS_DEFPUSHBUTTON | WS_TABSTOP, REVISE);
+    add("BUTTON", "Close", WS_TABSTOP, STOP);
+    add(
+        "STATIC",
+        "Runs on Slyy Haven with the model your company set up. Nothing changes until you choose Replace.",
+        0,
+        STATUS,
+    );
+    add("EDIT", "", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, RESULT);
+    add("BUTTON", "Replace", WS_TABSTOP, REPLACE);
+    unsafe {
+        EnableWindow(item(REPLACE), 0);
+        SetFocus(item(INSTRUCTION));
+    }
+}
+
+fn layout(w: H) {
+    let mut rc = Rect::default();
+    unsafe { GetClientRect(w, &mut rc) };
+    let (width, height, pad) = (rc.right, rc.bottom, scale(12));
+    let place = |id: u16, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(item(id), x, y, cx, cy, 1) };
+    place(0, pad, pad, width - 2 * pad, scale(20));
+    let button = scale(96);
+    place(INSTRUCTION, pad, pad + scale(24), width - 3 * pad - button, scale(26));
+    place(REVISE, width - pad - button, pad + scale(23), button, scale(28));
+    place(STATUS, pad, pad + scale(60), width - 2 * pad, scale(36));
+    place(RESULT, pad, pad + scale(100), width - 2 * pad, height - pad * 3 - scale(128));
+    place(REPLACE, width - 2 * pad - 2 * button, height - pad - scale(28), button, scale(28));
+    place(STOP, width - pad - button, height - pad - scale(28), button, scale(28));
+}
+
+fn show_status(text: &str) {
+    set_text(item(STATUS), text);
+}
+
+fn start() {
+    let Some(j) = job() else { return };
+    let instruction = text_of(item(INSTRUCTION));
+    if j.busy || instruction.trim().is_empty() {
+        return show_status("Type what should change, for example: Make it shorter and friendlier.");
+    }
+    if j.original.len() > haven::MAX_DOCUMENT {
+        return show_status("This text is too long to revise in one go. Select a part of it.");
+    }
+    (j.busy, j.answer) = (true, String::new());
+    j.stop.store(false, Ordering::Relaxed);
+    set_text(item(RESULT), "");
+    set_text(item(STOP), "Stop");
+    unsafe {
+        EnableWindow(item(REPLACE), 0);
+        EnableWindow(item(REVISE), 0);
+    }
+    show_status("Connecting to Slyy Haven...");
+    let (window, stop, text) = (WINDOW.load(Ordering::Relaxed) as usize, j.stop.clone(), j.original.clone());
+    net::thread(move || {
+        let tell = |u: Update| net::post(window, WM_UPDATE, u);
+        let outcome = revise(&text, &instruction, &stop, &tell);
+        tell(match outcome {
+            Ok(finish) => Update::Done(finish),
+            Err(e) => Update::Failed(e),
+        });
+    });
+}
+
+fn update(u: Update) {
+    let Some(j) = job() else { return };
+    match u {
+        Update::Status(s) => show_status(&s),
+        Update::Text(t) => {
+            j.answer.push_str(&t);
+            let result = item(RESULT);
+            send(result, EM_SETSEL, usize::MAX >> 1, isize::MAX >> 1);
+            send(result, EM_REPLACESEL, 0, wide(&t.replace('\n', "\r\n")).as_ptr() as isize);
+        }
+        Update::Done(finish) => {
+            j.busy = false;
+            let usable = matches!(finish.as_deref(), Some("stop" | "length")) && !j.answer.trim().is_empty();
+            show_status(match finish.as_deref() {
+                Some("stop") if usable => "Done. Replace puts the revision into the document; Undo takes it back.",
+                Some("length") => "The answer reached its length limit and may be cut off. Check it before Replace.",
+                Some("cancelled") => "Stopped. The document is unchanged.",
+                _ => "Haven sent no revision. The document is unchanged.",
+            });
+            finished(usable);
+        }
+        Update::Failed(e) => {
+            j.busy = false;
+            show_status(&format!("{e} The document is unchanged."));
+            finished(false);
+        }
+    }
+}
+
+fn finished(usable: bool) {
+    set_text(item(STOP), "Close");
+    unsafe {
+        EnableWindow(item(REPLACE), usable as i32);
+        EnableWindow(item(REVISE), 1);
+    }
+}
+
+/// The revision into the document as one undoable edit, unless the text changed meanwhile.
+fn replace() {
+    let Some(j) = job() else { return };
+    let now = file::editor_slice(j.range.min as usize, j.range.max as usize);
+    if now != j.original {
+        return show_status("The document changed since you asked. Revise again.");
+    }
+    let revised = haven::revised(&j.answer, &j.original);
+    let ed = app().editor.get();
+    send(ed, EM_EXSETSEL, 0, &j.range as *const Range as isize);
+    send(ed, EM_REPLACESEL, 1, wide(&revised).as_ptr() as isize);
+    unsafe { DestroyWindow(WINDOW.load(Ordering::Relaxed)) };
+}
+
+pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) -> isize {
+    match m {
+        WM_CREATE => create(w),
+        WM_SIZE => layout(w),
+        WM_COMMAND => match (wp & 0xFFFF) as u16 {
+            REVISE => start(),
+            REPLACE => replace(),
+            STOP => match job() {
+                Some(j) if j.busy => j.stop.store(true, Ordering::Relaxed),
+                _ => {
+                    DestroyWindow(w);
+                }
+            },
+            _ => {}
+        },
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return GetSysColorBrush(COLOR_WINDOW) as isize,
+        WM_UPDATE => update(*Box::from_raw(lp as *mut Update)),
+        WM_DESTROY => {
+            WINDOW.store(null_mut(), Ordering::Relaxed);
+            let j = JOB.swap(null_mut(), Ordering::Relaxed);
+            if !j.is_null() {
+                let j = Box::from_raw(j);
+                j.stop.store(true, Ordering::Relaxed);
+            }
+        }
+        _ => return DefWindowProcW(w, m, wp, lp),
+    }
+    0
+}
+
+// The pipe: verified to be served by this user's Haven before anything is sent.
+
+struct Pipe {
+    h: H,
+    pending: Vec<u8>,
+}
+
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.h) };
+    }
+}
+
+/// Haven's pipe: HAVEN_SOCKET, else \\.\pipe\slyy-haven-<this user's SID>.
+fn pipe_name() -> Result<String, String> {
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetEnvironmentVariableW(wide("HAVEN_SOCKET").as_ptr(), buf.as_mut_ptr(), 512) } as usize;
+    if n > 0 && n < 512 {
+        let name = narrow(&buf);
+        return Ok(if name.starts_with(r"\\.\pipe\") { name } else { format!(r"\\.\pipe\{name}") });
+    }
+    let token = token(unsafe { GetCurrentProcess() }, 1).ok_or("Windows did not tell who you are.")?;
+    let mut s = null_mut();
+    if unsafe { ConvertSidToStringSidW(first_sid(&token), &mut s) } == 0 {
+        return Err("Windows did not tell who you are.".into());
+    }
+    let sid = narrow(unsafe { &from_ptr(s) });
+    unsafe { LocalFree(s.cast()) };
+    Ok(format!(r"\\.\pipe\slyy-haven-{sid}"))
+}
+
+/// A process's token information (1: user, 25: integrity level), 8-byte aligned.
+fn token(process: H, class: u32) -> Option<Vec<u64>> {
+    let mut t = null_mut();
+    if unsafe { OpenProcessToken(process, 0x8, &mut t) } == 0 {
+        return None;
+    }
+    let mut len = 0u32;
+    unsafe { GetTokenInformation(t, class, null_mut(), 0, &mut len) };
+    let mut buf = alloc::vec![0u64; (len as usize).div_ceil(8).max(1)];
+    let ok = unsafe { GetTokenInformation(t, class, buf.as_mut_ptr().cast(), len, &mut len) } != 0;
+    unsafe { CloseHandle(t) };
+    ok.then_some(buf)
+}
+
+/// TOKEN_USER and TOKEN_MANDATORY_LABEL begin with the SID's address.
+fn first_sid(buf: &[u64]) -> H {
+    buf[0] as H
+}
+
+fn level(sid: H) -> u32 {
+    unsafe { *GetSidSubAuthority(sid, (*GetSidSubAuthorityCount(sid) as u32).saturating_sub(1)) }
+}
+
+/// As havend's winpipe::verify_server: the pipe belongs to this user, its label is not below medium (or below
+/// this process), and the process serving it runs as this user. Only then can it be Haven.
+fn verify(h: H) -> Result<(), String> {
+    let refuse = |why: &str| Err(format!("The Haven pipe is not trustworthy: {why}."));
+    let me = token(unsafe { GetCurrentProcess() }, 1).ok_or("no user token")?;
+    let own_level = token(unsafe { GetCurrentProcess() }, 25).map_or(0x2000, |t| level(first_sid(&t)));
+    let (mut owner, mut sacl, mut sd) = (null_mut(), null_mut(), null_mut());
+    let rc = unsafe { GetSecurityInfo(h, 6, 0x1 | 0x10, &mut owner, null_mut(), null_mut(), &mut sacl, &mut sd) };
+    if rc != 0 {
+        return refuse("its owner can't be read");
+    }
+    let mine = unsafe { EqualSid(owner, first_sid(&me)) } != 0;
+    let mut label = 0x2000;
+    let mut ace = null_mut();
+    let mut i = 0;
+    while !sacl.is_null() && unsafe { GetAce(sacl, i, &mut ace) } != 0 {
+        if unsafe { *(ace as *const u8) } == 0x11 {
+            label = level(unsafe { (ace as *mut u8).add(8) }.cast());
+            break;
+        }
+        i += 1;
+    }
+    unsafe { LocalFree(sd) };
+    if !mine {
+        return refuse("it belongs to another user");
+    }
+    if label < own_level.min(0x2000) {
+        return refuse("it was made at a lower integrity level");
+    }
+    let mut pid = 0u32;
+    let process = unsafe {
+        GetNamedPipeServerProcessId(h, &mut pid);
+        OpenProcess(0x1000, 0, pid)
+    };
+    let theirs = (!process.is_null()).then(|| token(process, 1)).flatten();
+    unsafe { CloseHandle(process) };
+    match theirs {
+        Some(t) if unsafe { EqualSid(first_sid(&t), first_sid(&me)) } != 0 => Ok(()),
+        _ => refuse("another user serves it"),
+    }
+}
+
+impl Pipe {
+    fn connect() -> Result<Pipe, String> {
+        let name = wide(&pipe_name()?);
+        // SECURITY_SQOS_PRESENT, anonymous: Haven learns who connects from the pipe, not by impersonating Writer.
+        let h = unsafe {
+            CreateFileW(name.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, null_mut(), 3, 0x0010_0000, null_mut())
+        };
+        if h == INVALID {
+            return Err(match unsafe { GetLastError() } {
+                2 => "Slyy Haven is not running.".into(),
+                231 => "Slyy Haven is busy. Try again in a moment.".into(),
+                e => format!("Slyy Haven could not be reached: {}", error_text(e)),
+            });
+        }
+        let pipe = Pipe { h, pending: Vec::new() };
+        verify(h)?;
+        Ok(pipe)
+    }
+
+    fn send(&self, id: i64, method: &str, params: Json) -> Result<(), String> {
+        let line = haven::request(id, method, params);
+        let mut done = 0u32;
+        let ok = unsafe { WriteFile(self.h, line.as_ptr(), line.len() as u32, &mut done, null_mut()) } != 0;
+        if ok && done as usize == line.len() {
+            Ok(())
+        } else {
+            Err("Slyy Haven closed the connection.".into())
+        }
+    }
+
+    /// The next line from Haven; `poll` runs every 20 ms while waiting (to send a cancel).
+    fn next(&mut self, poll: &mut dyn FnMut(&Pipe)) -> Result<Event, String> {
+        let mut idle = 0u32;
+        loop {
+            if let Some(end) = self.pending.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = self.pending.drain(..=end).collect();
+                let text = String::from_utf8_lossy(&line);
+                return haven::event(text.trim_end()).ok_or_else(|| "Slyy Haven sent something unreadable.".into());
+            }
+            let mut available = 0u32;
+            if unsafe { PeekNamedPipe(self.h, null_mut(), 0, null_mut(), &mut available, null_mut()) } == 0 {
+                return Err("Slyy Haven closed the connection.".into());
+            }
+            if available == 0 {
+                poll(self);
+                idle += 20;
+                if idle > 600_000 {
+                    return Err("Slyy Haven stopped answering.".into());
+                }
+                unsafe { Sleep(20) };
+                continue;
+            }
+            idle = 0;
+            let mut buf = alloc::vec![0u8; available.min(1 << 16) as usize];
+            let mut read = 0u32;
+            if unsafe { ReadFile(self.h, buf.as_mut_ptr(), buf.len() as u32, &mut read, null_mut()) } == 0 {
+                return Err("Slyy Haven closed the connection.".into());
+            }
+            self.pending.extend_from_slice(&buf[..read as usize]);
+            if self.pending.len() > 8 << 20 {
+                return Err("Slyy Haven sent too much at once.".into());
+            }
+        }
+    }
+
+    /// The answer to request `id` (notifications before it are passed to `other`).
+    fn answer(&mut self, id: i64, other: &mut Vec<Event>, poll: &mut dyn FnMut(&Pipe)) -> Result<Json, String> {
+        loop {
+            match self.next(poll)? {
+                Event::Reply(n, reply) if n == id => {
+                    return reply.map_err(|(code, message)| haven::explain(code, &message))
+                }
+                e => other.push(e),
+            }
+        }
+    }
+
+    fn hello(&mut self) -> Result<Json, String> {
+        self.send(1, "haven/initialize", haven::initialize(VERSION))?;
+        self.answer(1, &mut Vec::new(), &mut |_| {})
+    }
+}
+
+/// For Settings: whether Haven answers, and which.
+pub fn status() -> String {
+    let mut pipe = match Pipe::connect() {
+        Ok(p) => p,
+        Err(e) => return format!("Not connected: {e}"),
+    };
+    match pipe.hello() {
+        Ok(hello) => {
+            let server = hello.get("server");
+            let name = server.and_then(|s| s.get("name")).and_then(Json::str).unwrap_or("Haven");
+            let version = server.and_then(|s| s.get("version")).and_then(Json::str).unwrap_or("");
+            let protocol = hello.get("protocol").and_then(Json::str).unwrap_or(haven::PROTOCOL);
+            format!("Connected ({name} {version}, {protocol})")
+        }
+        Err(e) => format!("Not connected: {e}"),
+    }
+}
+
+/// The worker: hello, the grant (waiting for the user's decision in Haven), then the streamed revision.
+fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update)) -> Result<Option<String>, String> {
+    let mut pipe = Pipe::connect()?;
+    pipe.hello()?;
+    let mut early = Vec::new();
+    pipe.send(2, "grants/request", haven::grant())?;
+    let grant = pipe.answer(2, &mut early, &mut |_| {})?;
+    if grant.get("status").and_then(Json::str) == Some("pending") {
+        let request = grant.get("request_id").and_then(Json::str).unwrap_or("").to_string();
+        tell(Update::Status("Waiting for you to allow Writer in Slyy Haven...".into()));
+        let allowed = loop {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(Some("cancelled".into()));
+            }
+            let event = if early.is_empty() { pipe.next(&mut |_| {})? } else { early.remove(0) };
+            if let Event::Decided { request: r, allowed } = event {
+                if r == request {
+                    break allowed;
+                }
+            }
+        };
+        if !allowed {
+            return Err(haven::explain(-32003, ""));
+        }
+    }
+    tell(Update::Status("Writing...".into()));
+    pipe.send(3, "chat/stream", haven::revise(text, instruction))?;
+    let reply = pipe.answer(3, &mut early, &mut |_| {})?;
+    let stream = reply.get("stream_id").and_then(Json::str).unwrap_or("").to_string();
+    // Stop sends chat/cancel once; Haven then finishes the stream with "cancelled".
+    let mut cancel_sent = false;
+    let mut cancel = |p: &Pipe| {
+        if !cancel_sent && stop.load(Ordering::Relaxed) {
+            cancel_sent = true;
+            let _ = p.send(4, "chat/cancel", haven::cancel(&stream));
+        }
+    };
+    loop {
+        let event = if early.is_empty() { pipe.next(&mut cancel)? } else { early.remove(0) };
+        if let Event::Delta { stream: s, text, finish, error } = event {
+            if s != stream {
+                continue;
+            }
+            if !text.is_empty() {
+                tell(Update::Text(text));
+            }
+            if let Some(finish) = finish {
+                return match error {
+                    Some(e) if finish == "error" => Err(format!("The model could not finish: {e}")),
+                    _ => Ok(Some(finish)),
+                };
+            }
+        }
+    }
+}
