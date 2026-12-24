@@ -415,11 +415,12 @@ impl<'a> Writer<'a> {
         self.out.push_str(&format!("\\pard\\intbl{props}{PLAIN}{runs}\\cell\\row\n"));
     }
 
-    /// Empty space before a row (rows have no margins of their own).
+    /// Empty space before a row (rows have no margins of their own), on the row's page: a heading before a table
+    /// stays with it.
     fn spacer(&mut self) {
         self.close();
         if self.gap > 0 {
-            self.out.push_str(&format!("\\pard\\sb0\\sa0\\sl-{}\\slmult0\\fs2\\par\n", self.gap));
+            self.out.push_str(&format!("\\pard\\sb0\\sa0\\sl-{}\\slmult0\\keepn\\fs2\\par\n", self.gap));
         }
         self.gap = 0;
     }

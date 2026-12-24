@@ -244,6 +244,8 @@ fn rtf_page() {
         assert!(doc.contains("B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n\\trowd"), "{doc}");
         assert_eq!(doc.matches("\\row").count(), 3, "{doc}");
     }
+    let doc = rtf::document(&format!("<h2>Costs</h2>{table}"), &look, &mut |_| None);
+    assert!(doc.contains("Costs\\par\n\\pard\\sb0\\sa0\\sl-280\\slmult0\\keepn\\fs2\\par\n\\trowd"), "{doc}");
     let doc = rtf::document("<h2>Next steps</h2><p>x</p><blockquote><h3>Q</h3></blockquote>", &look, &mut |_| None);
     assert_eq!(doc.matches("\\keepn").count(), 1, "a heading stays with the next, except in a quote's row");
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
