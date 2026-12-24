@@ -142,6 +142,20 @@ fn store_keeps_brands() {
     assert_eq!(BrandStore::parse("not json").all, [], "an unreadable file is no brands");
 }
 
+/// Every key of a brand, the optional ones too, in the order JSONEncoder's sorted keys give.
+#[test]
+fn keys_in_sorted_order() {
+    let mut brand = Brand::new("1", "ACME", "#D1002A", "#0055AA");
+    brand.footer_middle = Some(vec!["m".into()]);
+    brand.footer_right = Some(vec!["r".into()]);
+    brand.inactive = true;
+    let writer::json::Json::Obj(items) = brand.to_json() else { panic!("not an object") };
+    let keys: Vec<&str> = items.iter().map(|(k, _)| k.as_str()).collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!((keys.len(), &keys), (13, &sorted));
+}
+
 /// brands.json as the macOS app writes it (JSONEncoder, pretty printed, sorted keys) reads the same here.
 #[test]
 fn reads_the_mac_file() {

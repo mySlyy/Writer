@@ -79,6 +79,16 @@ fn json_reads_and_writes() {
     assert_eq!(v.get("b").and_then(Json::str), Some("x\"\\/\n\u{e9}\u{1F600}"));
     assert_eq!(v.get("c"), Some(&Json::Obj(vec![])));
     assert_eq!(v.get("missing"), None);
+    // Numbers as JSON writes them (Writer reads only whole ones: ids, error codes, stamps).
+    let num = |t: &str| Json::parse(t).and_then(|v| v.num());
+    assert_eq!(
+        (num("0"), num("-32003"), num("4294967295"), num("1E3")),
+        (Some(0.0), Some(-32003.0), Some(4294967295.0), Some(1000.0))
+    );
+    assert_eq!((num("12.5"), num("2e-1"), num("-0.25e+2")), (Some(12.5), Some(0.2), Some(-25.0)));
+    for bad in ["+1", ".5", "-", "1e", "0x10", "1.2.3"] {
+        assert_eq!(num(bad), None, "{bad:?}");
+    }
     assert_eq!(Json::parse("\"\\ud83d\""), Some(s("\u{FFFD}")), "a lone surrogate is replaced");
     for bad in ["", "{", "[1,]", "{\"a\" 1}", "\"a\u{1}\"", "1 2", "nul", "[1] x"] {
         assert_eq!(Json::parse(bad), None, "{bad:?}");

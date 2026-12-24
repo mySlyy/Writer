@@ -66,54 +66,48 @@ impl Json {
     }
 
     fn write(&self, out: &mut String, indent: Option<usize>) {
-        let newline = |out: &mut String, level: usize| {
-            out.push('\n');
-            (0..level).for_each(|_| out.push_str("  "));
-        };
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             // Only whole numbers are ever written (ids, token limits).
             Json::Num(n) => push_int(out, *n as i64),
             Json::Str(s) => quote(out, s),
-            Json::Arr(items) if items.is_empty() => out.push_str("[]"),
-            Json::Obj(items) if items.is_empty() => out.push_str("{}"),
-            Json::Arr(items) => {
-                out.push('[');
-                for (n, v) in items.iter().enumerate() {
-                    if n > 0 {
-                        out.push(',');
-                    }
-                    if let Some(level) = indent {
-                        newline(out, level + 1);
-                    }
-                    v.write(out, indent.map(|l| l + 1));
-                }
-                if let Some(level) = indent {
-                    newline(out, level);
-                }
-                out.push(']');
-            }
-            Json::Obj(items) => {
-                out.push('{');
-                for (n, (k, v)) in items.iter().enumerate() {
-                    if n > 0 {
-                        out.push(',');
-                    }
-                    if let Some(level) = indent {
-                        newline(out, level + 1);
-                    }
-                    quote(out, k);
-                    out.push_str(if indent.is_some() { " : " } else { ":" });
-                    v.write(out, indent.map(|l| l + 1));
-                }
-                if let Some(level) = indent {
-                    newline(out, level);
-                }
-                out.push('}');
-            }
+            Json::Arr(items) => list(out, indent, "[]", items.len(), |out, n, inner| items[n].write(out, inner)),
+            Json::Obj(items) => list(out, indent, "{}", items.len(), |out, n, inner| {
+                quote(out, &items[n].0);
+                out.push_str(if inner.is_some() { " : " } else { ":" });
+                items[n].1.write(out, inner);
+            }),
         }
     }
+}
+
+/// An array's or object's `len` items between `brackets`, written by `item`; indented one level deeper when pretty.
+fn list(
+    out: &mut String,
+    indent: Option<usize>,
+    brackets: &str,
+    len: usize,
+    item: impl Fn(&mut String, usize, Option<usize>),
+) {
+    let newline = |out: &mut String, level: usize| {
+        out.push('\n');
+        (0..level).for_each(|_| out.push_str("  "));
+    };
+    out.push_str(&brackets[..1]);
+    for n in 0..len {
+        if n > 0 {
+            out.push(',');
+        }
+        if let Some(level) = indent {
+            newline(out, level + 1);
+        }
+        item(out, n, indent.map(|l| l + 1));
+    }
+    if let (Some(level), true) = (indent, len > 0) {
+        newline(out, level);
+    }
+    out.push_str(&brackets[1..]);
 }
 
 pub fn push_int(out: &mut String, n: i64) {
@@ -231,7 +225,7 @@ impl Parser<'_> {
                 {
                     self.i += 1;
                 }
-                core::str::from_utf8(&self.b[start..self.i]).ok()?.parse().ok().map(Json::Num)
+                number(core::str::from_utf8(&self.b[start..self.i]).ok()?).map(Json::Num)
             }
         }
     }
@@ -300,4 +294,22 @@ pub fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
 
 pub fn s(text: &str) -> Json {
     Json::Str(String::from(text))
+}
+
+/// A JSON number. Writer reads only whole ones (ids, error codes), so a decimal need not round as core's float
+/// parser does, and that parser's 10 KB of tables stay out of the app.
+fn number(text: &str) -> Option<f64> {
+    let (negative, text) = text.strip_prefix('-').map_or((false, text), |t| (true, t));
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = || whole.bytes().chain(fraction.bytes());
+    if whole.is_empty() || !digits().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut value = digits().fold(0.0, |v, b| v * 10.0 + (b - b'0') as f64);
+    let exponent = exponent.parse::<i32>().ok()? - fraction.len() as i32;
+    for _ in 0..exponent.unsigned_abs().min(400) {
+        value = if exponent > 0 { value * 10.0 } else { value / 10.0 };
+    }
+    Some(if negative { -value } else { value })
 }
