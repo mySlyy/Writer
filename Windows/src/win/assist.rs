@@ -109,6 +109,7 @@ fn create(w: H) {
     add("STATIC", "Revision", 0, 0);
     add("EDIT", "", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, RESULT);
     add("BUTTON", "Replace", WS_TABSTOP, REPLACE);
+    send(item(RESULT), EM_SETLIMITTEXT, 0, 0); // the whole revision, past an edit's usual 32K characters
     unsafe {
         EnableWindow(item(REPLACE), 0);
         SetFocus(item(INSTRUCTION));
@@ -139,6 +140,10 @@ fn start() {
     let instruction = text_of(item(INSTRUCTION));
     if j.busy || instruction.trim().is_empty() {
         return show_status("Type what should change, for example: Make it shorter and friendlier.");
+    }
+    // Haven gets the text as it is now, never what was deleted after this window opened.
+    if file::editor_slice(j.range.min as usize, j.range.max as usize) != j.original {
+        return show_status("The document changed since this window opened. Close it and choose Revise again.");
     }
     if j.original.len() > haven::MAX_DOCUMENT {
         return show_status("This text is too long to revise in one go. Select a part of it.");
@@ -171,7 +176,8 @@ fn update(u: Update) {
         Update::Text(t) => {
             j.answer.push_str(&t);
             let result = item(RESULT);
-            send(result, EM_SETSEL, usize::MAX >> 1, isize::MAX >> 1);
+            let end = unsafe { GetWindowTextLengthW(result) } as usize;
+            send(result, EM_SETSEL, end, end as isize);
             send(result, EM_REPLACESEL, 0, wide(&t.replace('\n', "\r\n")).as_ptr() as isize);
         }
         Update::Done(finish) => {
@@ -462,7 +468,11 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
     let mut early = Vec::new();
     pipe.send(2, "grants/request", haven::grant())?;
     let grant = pipe.answer(2, &mut early, &stopped)?;
-    if grant.get("status").and_then(Json::str) == Some("pending") {
+    let status = grant.get("status").and_then(Json::str);
+    if status != Some("granted") && status != Some("pending") {
+        return Err(haven::explain(-32003, ""));
+    }
+    if status == Some("pending") {
         let request = grant.get("request_id").and_then(Json::str).unwrap_or("").to_string();
         tell(Update::Status("Waiting for you to allow Writer in Slyy Haven...".into()));
         let allowed = loop {
@@ -482,35 +492,43 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
             return Err(haven::explain(-32003, ""));
         }
     }
+    if stopped() {
+        return Err(STOPPED.into()); // Stop came with the grant: the text stays here
+    }
     tell(Update::Status("Writing...".into()));
     pipe.send(3, "chat/stream", haven::revise(text, instruction))?;
     // Stopped before Haven names the stream: closing the pipe is the only way left to tell it.
     let reply = pipe.answer(3, &mut early, &stopped)?;
     let stream = reply.get("stream_id").and_then(Json::str).unwrap_or("").to_string();
-    // Stop sends chat/cancel once; Haven then finishes the stream with "cancelled".
-    let mut cancel_sent = false;
+    // Stop sends chat/cancel once. Haven then finishes the stream with "cancelled"; if it has not within a second
+    // or two (50 polls), Writer stops waiting for it.
+    let mut since_cancel: Option<u32> = None;
     let mut cancel = |p: &Pipe| {
-        if !cancel_sent && stop.load(Ordering::Relaxed) {
-            cancel_sent = true;
-            let _ = p.send(4, "chat/cancel", haven::cancel(&stream));
+        if !stop.load(Ordering::Relaxed) {
+            return false;
         }
-        false
+        let waited = since_cancel.get_or_insert_with(|| {
+            let _ = p.send(4, "chat/cancel", haven::cancel(&stream));
+            0
+        });
+        *waited += 20;
+        *waited > 1000
     };
     loop {
-        let event = if early.is_empty() { pipe.next(&mut cancel)? } else { early.remove(0) };
-        if let Event::Delta { stream: s, text, finish, error } = event {
-            if s != stream {
-                continue;
+        match if early.is_empty() { pipe.next(&mut cancel)? } else { early.remove(0) } {
+            Event::Delta { stream: s, text, finish, error } if s == stream => {
+                if !text.is_empty() {
+                    tell(Update::Text(text));
+                }
+                if let Some(finish) = finish {
+                    return match error {
+                        Some(e) if finish == "error" => Err(format!("The model could not finish: {e}")),
+                        _ => Ok(Some(finish)),
+                    };
+                }
             }
-            if !text.is_empty() {
-                tell(Update::Text(text));
-            }
-            if let Some(finish) = finish {
-                return match error {
-                    Some(e) if finish == "error" => Err(format!("The model could not finish: {e}")),
-                    _ => Ok(Some(finish)),
-                };
-            }
+            Event::Other if stop.load(Ordering::Relaxed) => return Err(STOPPED.into()),
+            _ => {}
         }
     }
 }

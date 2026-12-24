@@ -543,6 +543,7 @@ pub const EN_CHANGE: u32 = 0x300;
 pub const EN_LINK: u32 = 0x70B;
 pub const EM_SETSEL: u32 = 0xB1;
 pub const EM_REPLACESEL: u32 = 0xC2;
+pub const EM_SETLIMITTEXT: u32 = 0xC5;
 pub const EM_SETREADONLY: u32 = 0xCF;
 pub const EM_EXGETSEL: u32 = 0x434;
 pub const EM_EXLIMITTEXT: u32 = 0x435;
