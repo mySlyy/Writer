@@ -1,6 +1,6 @@
 //! WriterKit's BrandTests on the same fixtures: website colours, the brand store, the page's header and footer.
 
-use writer::brand::{footer_html, header_html, new_id, readable, safe_colour, safe_font, Brand, BrandStore};
+use writer::brand::{footer_html, header_html, logo_size, new_id, readable, safe_colour, safe_font, Brand, BrandStore};
 use writer::web::{self, Site};
 
 const HOME: &str = r##"<html><head><title>ACME Tools | Home</title><meta name="theme-color" content="#d1002a">
@@ -212,5 +212,40 @@ fn loopback_hosts() {
         ["127.0.0.1.example.com", "127.example.com", "localhost.example.com", "1270.0.0.1", "128.0.0.1", "[::2]", ""]
     {
         assert!(!web::loopback(host), "{host}");
+    }
+}
+
+/// Only PNG, JPEG, GIF and BMP logos reach GDI+ (it would also read TIFF, icons and metafiles), and only of a size
+/// that can be decoded: a small file can claim a picture of gigabytes.
+#[test]
+fn logo_formats_and_sizes() {
+    let png = |w: u32, h: u32| {
+        [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes(), &[8, 6, 0, 0, 0]].concat()
+    };
+    assert_eq!(logo_size(&png(120, 40)), Some((120, 40)));
+    assert_eq!(logo_size(&png(4096, 4096)), Some((4096, 4096)));
+    assert_eq!(logo_size(&png(0, 40)), None);
+    assert_eq!(logo_size(&png(20_000, 20_000)), None);
+    assert_eq!(logo_size(&png(100_000, 10)), None);
+    assert_eq!(logo_size(&png(120, 40)[..20]), None);
+    // JPEG: the size in the frame header, after other segments.
+    let jpeg =
+        [&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8][..], &[0, 50, 0, 200], &[1, 1, 0x11, 0]].concat();
+    assert_eq!(logo_size(&jpeg), Some((200, 50)));
+    assert_eq!(logo_size(&jpeg[..12]), None);
+    let gif = [&b"GIF89a"[..], &[64, 0, 32, 0, 0, 0, 0]].concat();
+    assert_eq!(logo_size(&gif), Some((64, 32)));
+    // BMP: a bottom-up and a top-down (negative height) BITMAPINFOHEADER, and the old 12-byte header.
+    let bmp =
+        |w: i32, h: i32| [&b"BM"[..], &[0; 12], &40u32.to_le_bytes(), &w.to_le_bytes(), &h.to_le_bytes()].concat();
+    assert_eq!(logo_size(&bmp(30, 20)), Some((30, 20)));
+    assert_eq!(logo_size(&bmp(30, -20)), Some((30, 20)));
+    assert_eq!(logo_size(&bmp(-30, 20)), None);
+    let core = [&b"BM"[..], &[0; 12], &12u32.to_le_bytes(), &30u16.to_le_bytes(), &20u16.to_le_bytes()].concat();
+    assert_eq!(logo_size(&core), Some((30, 20)));
+    for other in
+        [&b"II*\0\x08\0\0\0"[..], b"MM\0*\0\0\0\x08", b"\x01\0\0\0\x6c\0\0\0 EMF", b"\0\0\x01\0\x01\0", b"<svg/>", b""]
+    {
+        assert_eq!(logo_size(other), None, "{other:?}");
     }
 }

@@ -141,6 +141,7 @@ pub fn arrived((url, bytes): (String, Option<Vec<u8>>)) {
 
 /// A GDI+ image of PNG, JPEG, GIF or BMP bytes, given to `use_it` (the stream must outlive the image).
 pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
+    writer::brand::logo_size(bytes)?;
     // 0 not started, 1 starting, 2 ready: a second thread waits, as GDI+ refuses images before it has started.
     static GDIPLUS: AtomicU8 = AtomicU8::new(0);
     if GDIPLUS.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
