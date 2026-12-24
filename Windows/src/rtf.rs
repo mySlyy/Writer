@@ -430,7 +430,8 @@ impl<'a> Writer<'a> {
             "p" => self.start("", 225),
             n if heading(n) => {
                 let size = [45, 34, 26, 22, 19, 15][(n.as_bytes()[1] - b'1') as usize];
-                self.start("\\sl0", 280);
+                // Kept with the next paragraph on the PDF's pages (page.rs); a quote's rows have no such rule.
+                self.start(if self.frame() == Frame::Plain { "\\sl0\\keepn" } else { "\\sl0" }, 280);
                 self.size = size;
                 self.runs().push_str(&format!("\\b\\cf2\\fs{size} "));
             }
@@ -642,8 +643,9 @@ impl<'a> Writer<'a> {
                 ));
             }
             for cell in &row {
-                let head = if cell.header { "\\b\\cf7 " } else { "" };
-                self.out.push_str(&format!("\\pard\\intbl{}\\sa0{PLAIN}{head}{}\\cell", cell.align, cell.runs));
+                // The header row: kept with the first row, and repeated on the pages a long table continues on.
+                let (keep, head) = if cell.header { ("\\keepn", "\\b\\cf7 ") } else { ("", "") };
+                self.out.push_str(&format!("\\pard\\intbl{keep}{}\\sa0{PLAIN}{head}{}\\cell", cell.align, cell.runs));
             }
             self.out.push_str("\\row\n");
         }

@@ -499,11 +499,15 @@ pub fn changed_look() {
 /// The text as the editor holds it (UTF-16, paragraphs ending in \r).
 pub fn editor_text() -> Vec<u16> {
     let ed = app().editor.get();
-    let n = unsafe { GetWindowTextLengthW(ed) } as usize + 1;
-    let mut buf = alloc::vec![0u16; n];
-    let get =
-        GetText { bytes: (n * 2) as u32, flags: 0, codepage: 1200, default_char: null(), used_default: null_mut() };
-    let got = send(ed, EM_GETTEXTEX, &get as *const GetText as usize, buf.as_mut_ptr() as isize) as usize;
+    rich_text(ed, 0, unsafe { GetWindowTextLengthW(ed) } as usize)
+}
+
+/// Up to `n` characters of a RichEdit; `flags` 4 (GT_RAWTEXT) keeps the marks of table rows and cells.
+pub fn rich_text(w: H, flags: u32, n: usize) -> Vec<u16> {
+    let mut buf = alloc::vec![0u16; n + 1];
+    let bytes = (buf.len() * 2) as u32;
+    let get = GetText { bytes, flags, codepage: 1200, default_char: null(), used_default: null_mut() };
+    let got = send(w, EM_GETTEXTEX, &get as *const GetText as usize, buf.as_mut_ptr() as isize) as usize;
     buf.truncate(got.min(n));
     buf
 }

@@ -232,6 +232,11 @@ fn rtf_page() {
     let table = "<table><tr><th>Item</th><th>A</th></tr><tr><td>Outline</td><td>B</td></tr></table>";
     let doc = rtf::document(table, &look, &mut |_| None);
     assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "columns as wide as their text: {doc}");
+    let cells: Vec<&str> = doc.split("\\pard\\intbl").skip(1).collect();
+    assert!(cells[0].contains("\\keepn") && cells[1].contains("\\keepn"), "the header row stays with the next");
+    assert!(!cells[2].contains("\\keepn") && !cells[3].contains("\\keepn"));
+    let doc = rtf::document("<h2>Next steps</h2><p>x</p><blockquote><h3>Q</h3></blockquote>", &look, &mut |_| None);
+    assert_eq!(doc.matches("\\keepn").count(), 1, "a heading stays with the next, except in a quote's row");
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
     let doc = rtf::document(&wide, &look, &mut |_| None);
     assert!(doc.contains("\\cellx9000"), "narrowed to the page");
