@@ -226,6 +226,10 @@ pub fn export() {
     let size = core::mem::size_of::<DocInfo>() as i32;
     let doc = DocInfo { size, name: name.as_ptr(), output: temp.as_ptr(), datatype: null(), kind: 0 };
     let twips = |pt: i32, offset: i32, dpi: i32| pt * 20 - offset * 1440 / dpi;
+    // A footer of more lines than the band holds pushes the body's foot up, as far above the footer's rule
+    // (decorate) as with four lines, up to half the page.
+    let footer = brand.clone().unwrap_or_else(Brand::template).footer_parts(1, 1);
+    let foot = BAND.max(44 + 10 * footer.iter().map(Vec::len).max().unwrap_or(0) as i32).min(A4.1 / 2);
     let mut fr = FormatRange {
         dc,
         target: dc,
@@ -233,7 +237,7 @@ pub fn export() {
             left: twips(SIDE, sheet.offset.0, sheet.dpi.0),
             top: twips(BAND, sheet.offset.1, sheet.dpi.1),
             right: twips(A4.0 - SIDE, sheet.offset.0, sheet.dpi.0),
-            bottom: twips(A4.1 - BAND, sheet.offset.1, sheet.dpi.1),
+            bottom: twips(A4.1 - foot, sheet.offset.1, sheet.dpi.1),
         },
         page: Rect { left: 0, top: 0, right: A4.0 * 20, bottom: A4.1 * 20 },
         chrg: Range { min: 0, max: -1 },
