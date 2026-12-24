@@ -423,7 +423,7 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
                 }
                 Err(e) => error(&e),
             }
-            set_text(item(REFRESH), "Refresh Colours from Website");
+            set_text(item(REFRESH), "Refresh Colo&urs from Website");
             update_refresh();
         }
         WM_STATUS => {
