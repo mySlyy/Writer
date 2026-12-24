@@ -8,9 +8,10 @@ use alloc::{format, string::String, vec::Vec};
 
 /// Twips per CSS pixel (at 96 dpi).
 const PX: i32 = 15;
-/// The tallest a picture is shown: the PDF's text height (A4's 842 pt less two 84 pt bands). RichEdit squashes
-/// a picture over 32,767 twips high, and a taller one would not fit on a page.
-const PICTURE_HEIGHT: i32 = (842 - 2 * 84) * 20;
+/// The tallest a picture is shown: the PDF's text height (A4's 842 pt less two 84 pt bands) less 12 pt for the
+/// space above its paragraph (\sb225). RichEdit squashes a picture over 32,767 twips high, and a taller one would
+/// not fit on a page.
+const PICTURE_HEIGHT: i32 = (842 - 2 * 84 - 12) * 20;
 
 /// Body text (15 px, ink): every paragraph and cell starts from it, as \\pard keeps the character formatting.
 const PLAIN: &str = "\\plain\\fs22\\cf1 ";

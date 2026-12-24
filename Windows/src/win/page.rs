@@ -243,10 +243,15 @@ pub fn export() {
     let length = send(body, EM_GETTEXTLENGTHEX, [10u32, 1200].as_ptr() as usize, 0) as i32;
     let story = rich_text(body, 4, length as usize);
     let mut starts = Vec::from([0]);
+    // The first page with a row taller than a page (rows are never split): what does not fit is cut off.
+    let mut cut = None;
     loop {
         let start = *starts.last().unwrap_or(&0);
         let top = repeat_header(body, &story, &mut fr, rc, start, false);
         let fit = lay_out(body, &mut fr, Rect { top, ..rc }, Range { min: start, max: -1 }, false);
+        if cut.is_none() && (fr.rc.bottom > rc.bottom || (fit <= start && fit < length)) {
+            cut = Some(starts.len());
+        }
         if fit <= start || fit >= length {
             break;
         }
@@ -285,6 +290,11 @@ pub fn export() {
         }
         let why = "If it is open in another program, close it, then export again.";
         return fail(&format!("{out} could not be replaced. {why}\n\n{}", error_text(error)));
+    }
+    if let Some(page) = cut {
+        let why = "A table row or a quote taller than a page is cut off at the foot of the page";
+        let note = format!("The PDF is saved as {out}, but it is not complete.\n\n{why} (page {page}).");
+        ask(a.window.get(), &note, MB_OK | MB_ICONWARNING);
     }
     // Above 32: an app took the file.
     if unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) } as usize <= 32 {

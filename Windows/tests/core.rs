@@ -189,7 +189,8 @@ fn pictures() {
     assert_eq!(p.fit(Some(390), 10_000), (780, 390), "26 pt high");
     assert_eq!(p.fit(None, 1500), (1500, 750), "own size, narrowed to the text width");
     let tall = Picture::new(png(300, 5000)).unwrap();
-    assert_eq!(tall.fit(None, 9000), (808, 13_480), "at most a PDF page of text high, in proportion");
+    let page = "at most a PDF page of text high with its paragraph's space above, in proportion";
+    assert_eq!(tall.fit(None, 9000), (794, 13_240), "{page}");
     assert!(p.rtf(780, 390).starts_with("{\\pict\\pngblip\\picw200\\pich100\\picwgoal780\\pichgoal390 89504e47"));
     let jpeg = [&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0][..], &[0xFF, 0xC0, 0, 11, 8, 0, 50, 0, 80, 3, 1, 0]].concat();
     let j = Picture::new(jpeg).unwrap();
