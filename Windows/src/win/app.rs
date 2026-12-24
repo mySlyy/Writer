@@ -90,10 +90,6 @@ pub fn scale(n: i32) -> i32 {
     n * dpi() / 96
 }
 
-pub fn instance() -> H {
-    unsafe { GetModuleHandleW(null()) }
-}
-
 pub fn run() -> u32 {
     let a = App {
         window: Cell::new(null_mut()),
@@ -224,13 +220,14 @@ fn toolbar_tab(msg: &Msg) -> bool {
 
 /// Registers a window class with the app's icon (the system copies the name).
 fn register(name: &[u16], proc_: Proc, style: u32) {
+    let instance = unsafe { GetModuleHandleW(null()) };
     let class = WndClass {
         style,
         proc_,
         extra: [0, 0],
-        instance: instance(),
-        icon: unsafe { LoadIconW(instance(), core::ptr::without_provenance(1)) }, // MAKEINTRESOURCE(1)
-        cursor: unsafe { LoadCursorW(null_mut(), 32512 as *const u16) },          // IDC_ARROW
+        instance,
+        icon: unsafe { LoadIconW(instance, core::ptr::without_provenance(1)) }, // MAKEINTRESOURCE(1)
+        cursor: unsafe { LoadCursorW(null_mut(), 32512 as *const u16) },        // IDC_ARROW
         brush: (COLOR_WINDOW + 1) as H,
         menu: null(),
         name: name.as_ptr(),
@@ -917,12 +914,9 @@ static EDITOR_CALLBACK: &OleCallback = &OLE_CALLBACK;
 unsafe extern "system" fn query_interface(this: H, iid: *const Guid, out: *mut H) -> i32 {
     // IUnknown {00000000-0000-0000-C000-000000000046} or IRichEditOleCallback {00020D03-0000-0000-C000-000000000046}
     let known = matches!(*iid, Guid(0 | 0x20D03, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]));
-    *out = if known { this } else { null_mut() };
-    if known {
-        0
-    } else {
-        E_NOINTERFACE
-    }
+    let (object, result) = if known { (this, 0) } else { (null_mut(), E_NOINTERFACE) };
+    *out = object;
+    result
 }
 
 unsafe extern "system" fn one(_: H) -> u32 {

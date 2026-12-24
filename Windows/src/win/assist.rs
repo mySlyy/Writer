@@ -264,8 +264,7 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
             net::discard::<Update>(w, WM_UPDATE);
             let j = JOB.swap(null_mut(), Ordering::Relaxed);
             if !j.is_null() {
-                let j = Box::from_raw(j);
-                j.stop.store(true, Ordering::Relaxed);
+                Box::from_raw(j).stop.store(true, Ordering::Relaxed);
             }
         }
         _ => return DefWindowProcW(w, m, wp, lp),
