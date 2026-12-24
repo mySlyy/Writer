@@ -489,6 +489,8 @@ impl<'a> Writer<'a> {
                 self.quotes += 1;
             }
             "pre" => {
+                // The text before it (a list item's, a quote's) is closed as what it is, not as code.
+                self.close();
                 self.margin(225);
                 self.pre = true;
                 self.start("", 0);

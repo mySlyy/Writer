@@ -255,6 +255,13 @@ fn rtf_page() {
     assert!(rows[0].contains("\\trpaddt150\\trpaddb0") && rows[0].contains("\\f1\\fs20 a\\cell"), "{doc}");
     assert!(rows[1].contains("\\trpaddt0\\trpaddb0") && rows[1].contains("\\sb0") && rows[1].contains("\\fs20 \\cell"));
     assert!(rows[2].contains("\\trpaddt0\\trpaddb150") && rows[2].contains("\\f1\\fs20 c\\cell"), "{doc}");
+    // The text before a code block in a list item or a quote is not one of its rows.
+    for md in ["- item\n\n  ```\n  code\n  ```\n", "> item\n>\n> ```\n> code\n> ```\n"] {
+        let doc = rtf::document(&writer::markdown::html(md), &look, &mut |_| None);
+        assert_eq!(doc.matches("\\clcbpat5").count(), 1, "{doc}");
+        let item = doc.split("\\trowd").find(|row| row.contains("item")).unwrap_or("");
+        assert!(doc.contains("\\f1\\fs20 code\\cell") && !item.contains("\\clcbpat5"), "{doc}");
+    }
     let doc = rtf::document("<pre><code>a</code></pre><blockquote><p>q</p></blockquote>", &look, &mut |_| None);
     assert!(doc.contains("\\trpaddt150\\trpaddb150") && doc.contains("\\trpaddt0\\trpaddb0"), "{doc}");
     // A space after bold or italic text is inside it, where it is as wide: the PDF driver drops a space that starts
