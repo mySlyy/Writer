@@ -901,10 +901,13 @@ unsafe extern "system" fn not_implemented3<A, B, C>(_: H, _: A, _: B, _: C) -> i
     E_NOTIMPL
 }
 
-/// A right-click asks this rather than sending the window WM_CONTEXTMENU, so send it: the editor keeps its menu.
-unsafe extern "system" fn context_menu(_: H, _: u16, _: H, _: *mut Range, _: *mut H) -> i32 {
+/// A right-click asks this rather than sending the window WM_CONTEXTMENU, so send it: the editor keeps its menu. The
+/// menu opens where the mouse or touch was, and from the keyboard (-1) by the editor, as before.
+unsafe extern "system" fn context_menu(_: H, kind: u16, _: H, _: *mut Range, _: *mut H) -> i32 {
+    const GCM_TOUCHMENU_OR_MOUSEMENU: u16 = 0x4000 | 0x2000;
     let a = app();
-    send(a.window.get(), WM_CONTEXTMENU, a.editor.get() as usize, GetMessagePos() as isize);
+    let at = if kind & GCM_TOUCHMENU_OR_MOUSEMENU != 0 { GetMessagePos() as isize } else { -1 };
+    send(a.window.get(), WM_CONTEXTMENU, a.editor.get() as usize, at);
     E_NOTIMPL
 }
 
