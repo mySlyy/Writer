@@ -4,10 +4,10 @@
 use super::app::{app, WM_PICTURE};
 use super::{page, sys::*};
 use alloc::{boxed::Box, string::String, vec::Vec};
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
-/// Runs `job` on a new thread.
-pub fn thread(job: impl FnOnce() + Send + 'static) {
+/// Runs `job` on a new thread; false when none could be made.
+pub fn thread(job: impl FnOnce() + Send + 'static) -> bool {
     type Job = Box<dyn FnOnce() + Send>;
     unsafe extern "system" fn run(p: H) -> u32 {
         Box::from_raw(p as *mut Job)();
@@ -20,6 +20,7 @@ pub fn thread(job: impl FnOnce() + Send + 'static) {
     } else {
         unsafe { CloseHandle(h) };
     }
+    !h.is_null()
 }
 
 /// Hands `value` to a window's thread (lParam: the Box); dropped here if the window is gone.
@@ -114,27 +115,44 @@ fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
     ok.then_some(body)
 }
 
+// A page can name thousands of web pictures of up to 8 MB each: a few download at a time, and past 32 MB kept no
+// more are downloaded (they show their alt text). Both only change on the UI thread.
+static FETCHING: AtomicUsize = AtomicUsize::new(0);
+static WAITING: AtomicBool = AtomicBool::new(false);
+
 /// A web picture for the page: from the cache, else None now and a download that renders the page again.
 pub fn picture(url: &str) -> Option<Vec<u8>> {
     let a = app();
     if let Some((_, bytes)) = a.pictures.borrow().iter().find(|p| p.0 == url) {
         return bytes.clone();
     }
+    let kept: usize = a.pictures.borrow().iter().filter_map(|p| p.1.as_ref().map(Vec::len)).sum();
+    if kept >= 32 << 20 {
+        return None;
+    }
+    if FETCHING.load(Ordering::Relaxed) >= 4 {
+        WAITING.store(true, Ordering::Relaxed); // asked for again when a download ends
+        return None;
+    }
     a.pictures.borrow_mut().push((url.into(), None));
     let (url, window) = (String::from(url), a.window.get() as usize);
-    thread(move || {
+    let started = thread(move || {
         let bytes = fetch(&url, 8 << 20);
         post(window, WM_PICTURE, (url, bytes));
     });
+    if started {
+        FETCHING.fetch_add(1, Ordering::Relaxed);
+    }
     None
 }
 
 pub fn arrived((url, bytes): (String, Option<Vec<u8>>)) {
+    FETCHING.fetch_sub(1, Ordering::Relaxed);
     let got = bytes.is_some();
     if let Some(slot) = app().pictures.borrow_mut().iter_mut().find(|p| p.0 == url) {
         slot.1 = bytes;
     }
-    if got {
+    if got || WAITING.swap(false, Ordering::Relaxed) {
         page::render();
     }
 }

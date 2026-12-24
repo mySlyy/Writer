@@ -35,18 +35,25 @@ pub fn load_fonts() {
     }
 }
 
-/// A picture for the page: a data: URL, a file beside the document, or (once downloaded) one from the web.
-fn picture(src: &str) -> Option<Picture> {
+/// A picture for the page: a data: URL, a file beside the document, or (once downloaded) one from the web. None
+/// when it is larger than the `left` bytes of the page's share (a file that large is not read).
+fn picture(src: &str, left: &mut usize) -> Option<Picture> {
     let lower = src.to_ascii_lowercase();
-    if lower.starts_with("data:") {
-        return Picture::new(data_url(src)?);
-    }
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        return Picture::new(net::picture(src)?);
-    }
-    let path = app().path.borrow().clone();
-    let dir = path.rsplit_once('\\').map(|d| d.0)?;
-    Picture::new(file::read(&rtf::picture_path(src, dir)?).ok()?)
+    let bytes = if lower.starts_with("data:") {
+        data_url(src)?
+    } else if lower.starts_with("http://") || lower.starts_with("https://") {
+        net::picture(src)?
+    } else {
+        let path = app().path.borrow().clone();
+        let dir = path.rsplit_once('\\').map(|d| d.0)?;
+        let file = rtf::picture_path(src, dir)?;
+        if file::stamp(&file)?[2] as usize > *left {
+            return None;
+        }
+        file::read(&file).ok()?
+    };
+    *left = left.checked_sub(bytes.len())?;
+    Picture::new(bytes)
 }
 
 /// The preview's text width in twips at the window's DPI.
@@ -67,7 +74,9 @@ fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
     if let (Some(b), true) = (brand, framed) {
         html += &footer_html(b);
     }
-    rtf::document(&html, &Look::of(brand, width), &mut picture)
+    // At most 32 MB of pictures on the page, which its RTF holds twice over (as hex): the rest show their alt text.
+    let mut left = 32 << 20;
+    rtf::document(&html, &Look::of(brand, width), &mut |src: &str| picture(src, &mut left))
 }
 
 /// Lays the page out again, keeping the scroll position.
