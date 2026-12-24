@@ -203,6 +203,7 @@ pub fn document(html: &str, look: &Look, picture: &mut dyn FnMut(&str) -> Option
         quotes: 0,
         lists: Vec::new(),
         pre: false,
+        pads: (0, 0),
         size: 22,
         link: None,
         rows: Vec::new(),
@@ -313,6 +314,8 @@ struct Writer<'a> {
     quotes: i32,
     lists: Vec<(bool, u32)>,
     pre: bool,
+    /// Padding above and below the open row of a code block: the block's own is on its first and last rows.
+    pads: (i32, i32),
     /// The open paragraph's font size in half points, for inline code (0.9em).
     size: i32,
     /// Inside a link: its target when it can be opened.
@@ -343,17 +346,21 @@ impl<'a> Writer<'a> {
             }
             self.start("", 225);
         }
-        let mut s = String::new();
         if self.pre {
+            // A row per line, so a code block longer than a page goes on over pages (rows are never split).
             for (n, line) in t.split('\n').enumerate() {
                 if n > 0 {
-                    s.push_str("\\line ");
+                    self.pads.1 = 0;
+                    self.close();
+                    self.start("", 0);
+                    self.pads = (0, 150);
                 }
-                escape(line, &mut s);
+                escape(line, self.runs());
             }
-        } else {
-            escape(&t.replace('\n', " "), &mut s);
+            return;
         }
+        let mut s = String::new();
+        escape(&t.replace('\n', " "), &mut s);
         if let Some(cell) = self.rows.last_mut().and_then(|r| r.last_mut()) {
             cell.chars += t.chars().count();
         }
@@ -407,9 +414,9 @@ impl<'a> Writer<'a> {
             Frame::Quote => "\\clbrdrl\\brdrs\\brdrw45\\brdrcf2",
             Frame::Code => "\\clcbpat5",
         };
-        let pad = if self.pre { 150 } else { 0 };
+        let (top, bottom) = core::mem::take(&mut self.pads);
         self.out.push_str(&format!(
-            "\\trowd\\trgaph180\\trleft{left}\\trpaddt{pad}\\trpaddb{pad}\\trpaddft3\\trpaddfb3{row}\\cellx{}\n",
+            "\\trowd\\trgaph180\\trleft{left}\\trpaddt{top}\\trpaddb{bottom}\\trpaddft3\\trpaddfb3{row}\\cellx{}\n",
             left + self.look.width.max(1440) - left.min(self.look.width / 2)
         ));
         self.out.push_str(&format!("\\pard\\intbl{props}{PLAIN}{runs}\\cell\\row\n"));
@@ -473,6 +480,7 @@ impl<'a> Writer<'a> {
                 self.margin(225);
                 self.pre = true;
                 self.start("", 0);
+                self.pads = (150, 150);
             }
             "hr" => {
                 self.margin(120);

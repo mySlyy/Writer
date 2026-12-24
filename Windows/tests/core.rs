@@ -246,6 +246,16 @@ fn rtf_page() {
     }
     let doc = rtf::document(&format!("<h2>Costs</h2>{table}"), &look, &mut |_| None);
     assert!(doc.contains("Costs\\par\n\\pard\\sb0\\sa0\\sl-280\\slmult0\\keepn\\fs2\\par\n\\trowd"), "{doc}");
+    // A code block is a row per line, so one longer than a page goes on over pages (rows are never split); its
+    // padding is above the first line and below the last.
+    let doc = rtf::document("<pre><code>a\n\nc</code></pre>", &look, &mut |_| None);
+    let rows: Vec<&str> = doc.split("\\trowd").skip(1).collect();
+    assert_eq!(rows.len(), 3, "{doc}");
+    assert!(rows[0].contains("\\trpaddt150\\trpaddb0") && rows[0].contains("\\f1\\fs20 a\\cell"), "{doc}");
+    assert!(rows[1].contains("\\trpaddt0\\trpaddb0") && rows[1].contains("\\sb0") && rows[1].contains("\\fs20 \\cell"));
+    assert!(rows[2].contains("\\trpaddt0\\trpaddb150") && rows[2].contains("\\f1\\fs20 c\\cell"), "{doc}");
+    let doc = rtf::document("<pre><code>a</code></pre><blockquote><p>q</p></blockquote>", &look, &mut |_| None);
+    assert!(doc.contains("\\trpaddt150\\trpaddb150") && doc.contains("\\trpaddt0\\trpaddb0"), "{doc}");
     let doc = rtf::document("<h2>Next steps</h2><p>x</p><blockquote><h3>Q</h3></blockquote>", &look, &mut |_| None);
     assert_eq!(doc.matches("\\keepn").count(), 1, "a heading stays with the next, except in a quote's row");
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
