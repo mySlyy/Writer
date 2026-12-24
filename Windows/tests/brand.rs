@@ -1,6 +1,8 @@
 //! WriterKit's BrandTests on the same fixtures: website colours, the brand store, the page's header and footer.
 
-use writer::brand::{footer_html, header_html, logo_size, new_id, readable, safe_colour, safe_font, Brand, BrandStore};
+use writer::brand::{
+    footer_html, header_html, logo_size, new_id, readable, safe_colour, safe_font, sane_size, Brand, BrandStore,
+};
 use writer::web::{self, Site};
 
 const HOME: &str = r##"<html><head><title>ACME Tools | Home</title><meta name="theme-color" content="#d1002a">
@@ -233,6 +235,20 @@ fn logo_formats_and_sizes() {
         [&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8][..], &[0, 50, 0, 200], &[1, 1, 0x11, 0]].concat();
     assert_eq!(logo_size(&jpeg), Some((200, 50)));
     assert_eq!(logo_size(&jpeg[..12]), None);
+    // Fill bytes (FF) before a marker are skipped, as a decoder skips them.
+    let filled = [
+        &[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xFF, 0xFF, 0xC0, 0, 11, 8][..],
+        &[0, 50, 0, 200],
+        &[1, 1, 0x11, 0],
+    ]
+    .concat();
+    assert_eq!(logo_size(&filled), Some((200, 50)));
+    // A frame header after the scan, after a marker without a length, or a length under 2: not believed.
+    let tiny_sof = [0xFF, 0xC0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0];
+    let after_scan = [&[0xFF, 0xD8, 0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 0x3F, 0][..], &tiny_sof].concat();
+    assert_eq!(logo_size(&after_scan), None);
+    assert_eq!(logo_size(&[&[0xFF, 0xD8, 0xFF, 0xD0][..], &tiny_sof].concat()), None);
+    assert_eq!(logo_size(&[&[0xFF, 0xD8, 0xFF, 0xE0, 0, 1][..], &tiny_sof].concat()), None);
     let gif = [&b"GIF89a"[..], &[64, 0, 32, 0, 0, 0, 0]].concat();
     assert_eq!(logo_size(&gif), Some((64, 32)));
     // BMP: a bottom-up and a top-down (negative height) BITMAPINFOHEADER, and the old 12-byte header.
@@ -248,4 +264,6 @@ fn logo_formats_and_sizes() {
     {
         assert_eq!(logo_size(other), None, "{other:?}");
     }
+    assert!(sane_size(16384, 1024) && sane_size(4096, 4096) && sane_size(1, 1));
+    assert!(!sane_size(16385, 1) && !sane_size(4097, 4096) && !sane_size(0, 1) && !sane_size(1, 0));
 }

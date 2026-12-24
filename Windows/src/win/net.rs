@@ -176,12 +176,18 @@ pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
     }
     let mut image = null_mut();
     let result = (unsafe { GdipCreateBitmapFromStream(stream, &mut image) } == 0).then(|| {
-        let r = use_it(image);
+        // The size GDI+ found, which may differ from what the header walk read.
+        let (mut w, mut h) = (0u32, 0u32);
+        unsafe {
+            GdipGetImageWidth(image, &mut w);
+            GdipGetImageHeight(image, &mut h);
+        }
+        let r = writer::brand::sane_size(w, h).then(|| use_it(image));
         unsafe { GdipDisposeImage(image) };
         r
     });
     unsafe { super::app::com::<unsafe extern "system" fn(H) -> u32>(stream, 2)(stream) };
-    result
+    result.flatten()
 }
 
 /// A logo's pixels as 0xRRGGBBAA (premultiplied), scaled to at most 256 px as the macOS app reads them.

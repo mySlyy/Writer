@@ -217,20 +217,28 @@ pub fn new_id(mut random: [u8; 16]) -> String {
     [&hex[0..4], &hex[4..6], &hex[6..8], &hex[8..10], &hex[10..16]].map(|g| g.concat()).join("-")
 }
 
-/// A logo's size in pixels from its header, for the formats Writer decodes: PNG, JPEG, GIF and BMP. None for any
-/// other (GDI+ would also read TIFF, icons and metafiles) and for a size too large to decode, more than 16384 pixels
-/// a side or 16 megapixels (64 MB as GDI+ holds it), which a small file can claim.
+/// A picture's size in pixels from its header, for the formats Writer decodes: PNG, JPEG, GIF and BMP. None for any
+/// other (GDI+ would also read TIFF, icons and metafiles) and for a size `sane_size` refuses.
 pub fn logo_size(b: &[u8]) -> Option<(u32, u32)> {
     let be = |i: usize, n: usize| b.get(i..i + n).map(|s| s.iter().fold(0u32, |v, &x| v << 8 | x as u32));
     let le = |i: usize, n: usize| b.get(i..i + n).map(|s| s.iter().rev().fold(0u32, |v, &x| v << 8 | x as u32));
     let (w, h) = if b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR") {
         (be(16, 4)?, be(20, 4)?)
     } else if b.starts_with(&[0xFF, 0xD8]) {
-        // Segments up to the frame header (SOF0 to SOF15; C4, C8 and CC are other segments).
+        // Segments up to the frame header (SOF0 to SOF15; C4, C8 and CC are other segments), fill bytes skipped. The
+        // scan (DA) or a marker without a length (01, D0 to D9) before it: not a header we can trust.
         let mut i = 2;
         loop {
-            let (marker, len) = (*b.get(i + 1)?, be(i + 2, 2)? as usize);
-            if b[i] != 0xFF {
+            if *b.get(i)? != 0xFF {
+                return None;
+            }
+            let marker = *b.get(i + 1)?;
+            if marker == 0xFF {
+                i += 1;
+                continue;
+            }
+            let len = be(i + 2, 2)? as usize;
+            if matches!(marker, 0x01 | 0xD0..=0xDA) || len < 2 {
                 return None;
             }
             if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
@@ -248,6 +256,11 @@ pub fn logo_size(b: &[u8]) -> Option<(u32, u32)> {
     } else {
         return None;
     };
-    let fits = (1..=16384).contains(&w) && (1..=16384).contains(&h) && w as u64 * h as u64 <= 1 << 24;
-    fits.then_some((w, h))
+    sane_size(w, h).then_some((w, h))
+}
+
+/// Whether a picture of `w` x `h` pixels may be decoded: at most 16384 pixels a side and 16 megapixels (64 MB as
+/// GDI+ and RichEdit hold it). A small file can claim far more.
+pub fn sane_size(w: u32, h: u32) -> bool {
+    (1..=16384).contains(&w) && (1..=16384).contains(&h) && w as u64 * h as u64 <= 1 << 24
 }
