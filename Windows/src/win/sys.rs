@@ -125,7 +125,7 @@ pub struct EditStream {
 }
 
 const _: () = assert!(size_of::<CharFormat>() == 116 && size_of::<GetText>() == 28);
-const _: () = assert!(size_of::<EnLink>() == 52 && size_of::<EditStream>() == 20);
+const _: () = assert!(size_of::<EnLink>() == 52 && size_of::<EditStream>() == 20 && size_of::<DocInfo>() == 40);
 
 #[repr(C)]
 pub struct TextRange {

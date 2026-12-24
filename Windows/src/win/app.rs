@@ -755,7 +755,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_NOTIFY => {
-            if (*(lp as *const NmHdr)).code == EN_LINK {
+            if core::ptr::read_unaligned(lp as *const NmHdr).code == EN_LINK {
                 let link = core::ptr::read_unaligned(lp as *const EnLink);
                 if link.msg == WM_LBUTTONUP {
                     page::follow(link.chrg);

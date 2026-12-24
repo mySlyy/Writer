@@ -223,7 +223,8 @@ pub fn export() {
     send(body, EM_SETEDITSTYLE, 0x20000, 0x20000);
     set_rtf(body, &page_rtf(brand.as_ref(), width, false));
     let name = wide(&title);
-    let doc = DocInfo { size: 40, name: name.as_ptr(), output: out_w.as_ptr(), datatype: null(), kind: 0 };
+    let size = core::mem::size_of::<DocInfo>() as i32;
+    let doc = DocInfo { size, name: name.as_ptr(), output: out_w.as_ptr(), datatype: null(), kind: 0 };
     let twips = |pt: i32, offset: i32, dpi: i32| pt * 20 - offset * 1440 / dpi;
     let mut fr = FormatRange {
         dc,
