@@ -8,7 +8,7 @@ use alloc::{format, string::String, vec, vec::Vec};
 pub fn html(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
     let lines: Vec<&str> = text.split('\n').collect();
-    blocks(&lines)
+    blocks(&lines, 0)
 }
 
 /// Safe inside HTML text and double-quoted attributes.
@@ -18,7 +18,11 @@ pub fn escape(s: &str) -> String {
 
 // Blocks
 
-fn blocks(lines: &[&str]) -> String {
+/// Quotes and lists nest at most this deep; deeper markers are text (a line of a thousand ">" must not overflow
+/// the stack).
+const MAX_DEPTH: usize = 64;
+
+fn blocks(lines: &[&str], depth: usize) -> String {
     let (mut out, mut para, mut i) = (String::new(), Vec::new(), 0);
     let flush = |out: &mut String, para: &mut Vec<&str>| {
         if !para.is_empty() {
@@ -39,13 +43,13 @@ fn blocks(lines: &[&str]) -> String {
         } else if is_rule(line) {
             html.push_str("<hr>\n");
             i += 1;
-        } else if trimmed.starts_with('>') {
-            i = quote(lines, i, &mut html);
+        } else if trimmed.starts_with('>') && depth < MAX_DEPTH {
+            i = quote(lines, i, &mut html, depth);
         } else if i + 1 < lines.len() && line.contains('|') && lines[i + 1].contains('|') && is_table_rule(lines[i + 1])
         {
             i = table(lines, i, &mut html);
-        } else if list_item(line).is_some() {
-            i = list(lines, i, &mut html);
+        } else if depth < MAX_DEPTH && list_item(line).is_some() {
+            i = list(lines, i, &mut html, depth);
         } else {
             para.push(line);
             i += 1;
@@ -125,20 +129,20 @@ fn fence(lines: &[&str], start: usize, out: &mut String) -> usize {
 }
 
 /// Consecutive "> " lines; their content is Markdown again (nested quotes, lists, code).
-fn quote(lines: &[&str], start: usize, out: &mut String) -> usize {
+fn quote(lines: &[&str], start: usize, out: &mut String, depth: usize) -> usize {
     let (mut i, mut inner) = (start, Vec::new());
     while i < lines.len() && lines[i].trim().starts_with('>') {
         let rest = &lines[i].trim()[1..];
         inner.push(rest.strip_prefix(' ').unwrap_or(rest));
         i += 1;
     }
-    out.push_str(&format!("<blockquote>\n{}</blockquote>\n", blocks(&inner)));
+    out.push_str(&format!("<blockquote>\n{}</blockquote>\n", blocks(&inner, depth + 1)));
     i
 }
 
 /// Items of one kind (bullets or numbers). Lines indented under an item belong to it (nested lists, more text);
 /// a blank line ends the list unless the list goes on after it.
-fn list(lines: &[&str], start: usize, out: &mut String) -> usize {
+fn list(lines: &[&str], start: usize, out: &mut String, depth: usize) -> usize {
     let first = list_item(lines[start]).unwrap_or((0, "-", 1, ""));
     let ordered = first.1.as_bytes()[0].is_ascii_digit();
     let same_kind = |line: &str| list_item(line).is_some_and(|m| m.1.as_bytes()[0].is_ascii_digit() == ordered);
@@ -167,13 +171,13 @@ fn list(lines: &[&str], start: usize, out: &mut String) -> usize {
     let number: usize = first.1[..first.1.len() - 1].parse().unwrap_or(1);
     let start_attr = if ordered && number != 1 { format!(" start=\"{number}\"") } else { String::new() };
     out.push_str(&format!("<{tag}{start_attr}>\n"));
-    items.iter().for_each(|item| out.push_str(&item_html(item)));
+    items.iter().for_each(|item| out.push_str(&item_html(item, depth)));
     out.push_str(&format!("</{tag}>\n"));
     i
 }
 
 /// One <li>: its first line inline (with a checkbox for "[ ]" / "[x]"), the lines under it as blocks.
-fn item_html(lines: &[String]) -> String {
+fn item_html(lines: &[String], depth: usize) -> String {
     let (mut head, mut open) = (lines[0].as_str(), String::from("<li>"));
     // `^\[([ xX])\] +(.*)$`
     let b = head.as_bytes();
@@ -183,7 +187,8 @@ fn item_html(lines: &[String]) -> String {
         head = head[3..].trim_start_matches(' ');
     }
     let rest: Vec<&str> = lines[1..].iter().map(String::as_str).collect();
-    let inner = if rest.iter().all(|l| l.is_empty()) { String::new() } else { format!("\n{}", blocks(&rest)) };
+    let inner =
+        if rest.iter().all(|l| l.is_empty()) { String::new() } else { format!("\n{}", blocks(&rest, depth + 1)) };
     format!("{open}{}{inner}</li>\n", inline(head))
 }
 
@@ -224,14 +229,16 @@ fn cells(line: &str) -> Vec<&str> {
 // Inline
 
 /// Code, images and links are parked as placeholders, so later rules (bare URLs, emphasis) don't touch them.
+/// The characters placeholders are made of are replaced in the text, so it cannot name one.
 pub fn inline(text: &str) -> String {
+    let text = text.replace(['\u{1}', '\u{2}'], "\u{FFFD}");
     let mut parked: Vec<String> = Vec::new();
     let mut park = |html: String| {
         parked.push(html);
         format!("\u{2}{}\u{2}", parked.len() - 1)
     };
     let title = |t: &str| if t.is_empty() { String::new() } else { format!(" title=\"{t}\"") };
-    let mut s = replace(&escape(text), code_span, |code| park(format!("<code>{code}</code>")));
+    let mut s = replace(&escape(&text), code_span, |code| park(format!("<code>{code}</code>")));
     s = replace(
         &s,
         |s, i| link_at(s, i, true),
@@ -254,7 +261,7 @@ pub fn inline(text: &str) -> String {
     unpark(&s, &parked)
 }
 
-/// \u{2}N\u{2} back to what was parked as N (which may hold placeholders itself).
+/// \u{2}N\u{2} back to what was parked as N (which may hold placeholders of what was parked before it).
 fn unpark(s: &str, parked: &[String]) -> String {
     let (mut out, mut rest) = (String::new(), s);
     while let Some(a) = rest.find('\u{2}') {
@@ -262,7 +269,7 @@ fn unpark(s: &str, parked: &[String]) -> String {
         let after = &rest[a + 1..];
         match after.find('\u{2}').and_then(|b| Some((b, after[..b].parse::<usize>().ok()?))) {
             Some((b, n)) if n < parked.len() => {
-                out.push_str(&unpark(&parked[n], parked));
+                out.push_str(&unpark(&parked[n], &parked[..n]));
                 rest = &after[b + 1..];
             }
             _ => {

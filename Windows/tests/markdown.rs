@@ -84,6 +84,29 @@ fn table() {
     );
 }
 
+/// Not in the Swift tests: text that nests without end, or that looks like the placeholders inline() parks code
+/// and links as, must not take the app down (a stack overflow writes no recovery copy).
+#[test]
+fn deep_nesting_and_placeholders() {
+    let quotes = ">".repeat(100_000) + " x";
+    let list: String = (0..300).map(|n| format!("{}- item {n}\n", "  ".repeat(n))).collect();
+    // A quarter of the app's 1 MB main stack is plenty for the deepest page. Unoptimised frames are far bigger.
+    let stack = if cfg!(debug_assertions) { 8 << 20 } else { 256 << 10 };
+    let (quotes, list) = std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || (html(&quotes), html(&list)))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(quotes.matches("<blockquote>").count(), 64, "deeper quotes are text");
+    assert!(quotes.contains("<blockquote>\n<p>&gt;&gt;&gt;") && quotes.contains(" x</p>\n</blockquote>"));
+    assert_eq!(list.matches("<ul>").count(), 64, "deeper items are text");
+    assert!(list.contains("<li>item 63\n<p>- item 64\n") && list.contains("item 299"));
+    assert_eq!(inline("`\u{2}0\u{2}`"), "<code>\u{FFFD}0\u{FFFD}</code>");
+    assert_eq!(inline("\u{2}0\u{2} `a`"), "\u{FFFD}0\u{FFFD} <code>a</code>", "not the parked code");
+    assert_eq!(inline("[a\u{1}b](c)"), "<a href=\"c\">a\u{FFFD}b</a>");
+}
+
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
