@@ -434,6 +434,7 @@ extern "system" {
     pub fn OleInitialize(reserved: H) -> i32;
     pub fn CoCreateInstance(class: *const Guid, outer: H, context: u32, iid: *const Guid, object: *mut H) -> i32;
     pub fn CoTaskMemFree(p: H);
+    pub fn CoCreateGuid(guid: *mut Guid) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -457,7 +458,6 @@ extern "system" {
         sd: *mut H,
     ) -> u32;
     pub fn GetAce(acl: H, i: u32, ace: *mut H) -> i32;
-    pub fn SystemFunction036(buf: *mut u8, len: u32) -> u8;
 }
 
 #[link(name = "winhttp")]
@@ -750,9 +750,13 @@ pub fn error_text(code: u32) -> String {
     }
 }
 
-/// 16 random bytes from the system (RtlGenRandom).
+/// 16 bytes for a new id: a new GUID's (122 of its bits random), as macOS takes `UUID()`. Not SystemFunction036:
+/// advapi32 hands that to CRYPTBASE.DLL, which Windows looks for beside Writer.exe before System32, so a
+/// CRYPTBASE.DLL left in Downloads ran inside Writer started from there.
 pub fn random() -> [u8; 16] {
-    let mut b = [0u8; 16];
-    unsafe { SystemFunction036(b.as_mut_ptr(), 16) };
-    b
+    let mut g = Guid(0, 0, 0, [0; 8]);
+    unsafe {
+        CoCreateGuid(&mut g);
+        core::mem::transmute::<Guid, [u8; 16]>(g) // a repr(C) Guid is 16 bytes, no padding
+    }
 }
