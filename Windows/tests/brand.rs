@@ -186,3 +186,16 @@ fn readable_colours() {
     assert_eq!(readable((0x1F, 0x5F, 0x6B), false), (0x1F, 0x5F, 0x6B));
     assert_eq!(readable((0xFF, 0xEE, 0x00), false), (0x99, 0x8F, 0x00));
 }
+
+/// Plain http is allowed only to this machine, so "this machine" must be an address, not a name that starts like one.
+#[test]
+fn loopback_hosts() {
+    for host in ["localhost", "127.0.0.1", "127.1.2.3", "[::1]"] {
+        assert!(web::loopback(host), "{host}");
+    }
+    for host in
+        ["127.0.0.1.example.com", "127.example.com", "localhost.example.com", "1270.0.0.1", "128.0.0.1", "[::2]", ""]
+    {
+        assert!(!web::loopback(host), "{host}");
+    }
+}

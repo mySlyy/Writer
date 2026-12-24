@@ -45,13 +45,11 @@ fn scheme(url: &str, scheme: &str) -> bool {
 /// https anywhere, plain http only to this machine (no network in between to rewrite a page or a logo). macOS
 /// gives the Mac app the same rule through App Transport Security.
 pub fn allowed(url: &str) -> bool {
-    let host = writer::web::host(url);
-    scheme(url, "https://")
-        || (scheme(url, "http://") && (host == "localhost" || host.starts_with("127.") || host == "[::1]"))
+    scheme(url, "https://") || (scheme(url, "http://") && writer::web::loopback(&writer::web::host(url)))
 }
 
 /// A GET of an allowed URL: the body of a 2xx answer of at most `limit` bytes, else None. WinHTTP follows
-/// redirects, but by default never from https to http.
+/// redirects, but by default never from https to http, and plain http here is never redirected.
 pub fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
     if !allowed(url) {
         return None;
@@ -81,6 +79,10 @@ pub fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
         let flags = if secure { 0x0080_0000 } else { 0 }; // WINHTTP_FLAG_SECURE
         let request =
             WinHttpOpenRequest(connection, wide("GET").as_ptr(), wide(&path).as_ptr(), null(), null(), null(), flags);
+        if !request.is_null() && !secure {
+            let never = 0u32; // WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+            WinHttpSetOption(request, 88, (&never as *const u32).cast(), 4); // WINHTTP_OPTION_REDIRECT_POLICY
+        }
         if !request.is_null()
             && WinHttpSendRequest(request, null(), 0, null_mut(), 0, 0, 0) != 0
             && WinHttpReceiveResponse(request, null_mut()) != 0

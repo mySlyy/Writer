@@ -388,6 +388,7 @@ extern "system" {
         types: *const *const u16,
         flags: u32,
     ) -> H;
+    pub fn WinHttpSetOption(h: H, option: u32, buf: *const core::ffi::c_void, len: u32) -> i32;
     pub fn WinHttpSetTimeouts(h: H, resolve: i32, connect: i32, send: i32, receive: i32) -> i32;
     pub fn WinHttpSendRequest(r: H, headers: *const u16, len: u32, data: H, n: u32, total: u32, ctx: usize) -> i32;
     pub fn WinHttpReceiveResponse(r: H, reserved: H) -> i32;

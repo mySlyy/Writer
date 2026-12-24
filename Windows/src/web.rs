@@ -275,6 +275,12 @@ pub fn host(url: &str) -> String {
     host.to_ascii_lowercase()
 }
 
+/// This machine, as `host` gives it: localhost, [::1] or an IPv4 address 127.x.x.x (not a name that starts so).
+pub fn loopback(host: &str) -> bool {
+    let octets: Vec<Option<u8>> = host.split('.').map(|p| p.parse().ok()).collect();
+    host == "localhost" || host == "[::1]" || (octets.len() == 4 && octets[0] == Some(127) && !octets.contains(&None))
+}
+
 /// A URL's path, without the query or fragment ("/" when empty).
 pub fn path_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |r| r.1);
