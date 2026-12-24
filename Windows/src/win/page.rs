@@ -72,8 +72,9 @@ fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
 
 /// Lays the page out again, keeping the scroll position.
 pub fn render() {
-    let preview = app().preview.get();
-    let rtf = page_rtf(brand().as_ref(), preview_width(), true);
+    let (preview, width) = (app().preview.get(), preview_width());
+    app().laid_out.set(width);
+    let rtf = page_rtf(brand().as_ref(), width, true);
     let mut scroll = [0i32; 2];
     send(preview, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
     send(preview, WM_SETREDRAW, 0, 0);
@@ -81,6 +82,13 @@ pub fn render() {
     send(preview, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
     send(preview, WM_SETREDRAW, 1, 0);
     unsafe { InvalidateRect(preview, null(), 1) };
+}
+
+/// After a resize: the page again only if its width changed (a 1 MB document takes a second to lay out).
+pub fn relayout() {
+    if preview_width() != app().laid_out.get() {
+        render();
+    }
 }
 
 /// RTF into a RichEdit. Pictures only go into a control that is not read-only, so it is writable while loading.
