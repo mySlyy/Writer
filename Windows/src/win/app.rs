@@ -923,12 +923,18 @@ unsafe extern "system" fn context_menu(_: H, kind: u16, _: H, _: *mut Range, _: 
 }
 
 /// A file dropped on the editor is refused, so nothing is inserted and the window gets WM_DROPFILES, as for a drop
-/// anywhere else on it. Everything else, and a file still being dragged over, is accepted as before.
-unsafe extern "system" fn query_accept_data(_: H, data: H, _: *mut u16, reco: u32, really: i32, _: H) -> i32 {
+/// anywhere else on it; a file still being dragged over is accepted. Anything else comes in as plain text, as a
+/// paste does (and as on macOS): not fonts, sizes or line breaks of rich text.
+unsafe extern "system" fn query_accept_data(_: H, data: H, cf: *mut u16, reco: u32, really: i32, _: H) -> i32 {
     const RECO_DROP: u32 = 1;
     let mut format = FormatEtc { format: CF_HDROP, device: null_mut(), aspect: 1, index: -1, medium: 1 };
     let query_get_data = com::<unsafe extern "system" fn(H, *mut FormatEtc) -> i32>(data, 5);
-    if reco == RECO_DROP && really != 0 && query_get_data(data, &mut format) == 0 {
+    if query_get_data(data, &mut format) != 0 {
+        if !cf.is_null() {
+            *cf = CF_UNICODETEXT as u16;
+        }
+        0
+    } else if reco == RECO_DROP && really != 0 {
         E_FAIL
     } else {
         0
