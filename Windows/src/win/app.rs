@@ -189,6 +189,9 @@ fn message_loop() -> u32 {
                 continue;
             }
         } else if !root.is_null() && (tab_out(root, &msg) || unsafe { IsDialogMessageW(root, &msg) } != 0) {
+            if msg.message == WM_KEYDOWN {
+                settings::reveal(root);
+            }
             continue;
         }
         unsafe {
