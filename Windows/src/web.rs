@@ -78,6 +78,10 @@ pub fn tags(html: &str) -> Vec<Vec<(String, String)>> {
     while let Some(at) = rest.find('<') {
         rest = &rest[at + 1..];
         let name_len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
+        // "</p>", "<!--" and "1 < 2" name no tag: passing them before a name is made keeps a page of "<" quick.
+        if name_len == 0 {
+            continue;
+        }
         let name = rest[..name_len].to_ascii_lowercase();
         // Only a wanted tag looks for its end, then reading goes on from there: every character is read once.
         if !matches!(name.as_str(), "img" | "link" | "meta" | "script") {
