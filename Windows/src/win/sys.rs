@@ -528,6 +528,7 @@ pub const WM_GETMINMAXINFO: u32 = 0x0024;
 pub const WM_SETFONT: u32 = 0x0030;
 pub const WM_GETFONT: u32 = 0x0031;
 pub const WM_NOTIFY: u32 = 0x004E;
+pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_CONTEXTMENU: u32 = 0x007B;
 pub const WM_GETDLGCODE: u32 = 0x0087;
 pub const WM_KEYDOWN: u32 = 0x0100;

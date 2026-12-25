@@ -22,6 +22,7 @@ const STOP: u16 = IDCANCEL as u16;
 const STATUS: u16 = 201;
 const RESULT: u16 = 202;
 const REPLACE: u16 = 203;
+const WORKING: u16 = 204;
 const WM_UPDATE: u32 = WM_APP + 4;
 
 /// What the worker tells the window.
@@ -72,7 +73,7 @@ pub fn show() {
         Box::new(Job { range, original, stop: Arc::new(AtomicBool::new(false)), answer: String::new(), busy: false });
     JOB.store(Box::into_raw(state), Ordering::Relaxed);
     let mut r = Rect { left: 0, top: 0, right: scale(560), bottom: scale(440) };
-    let style = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME;
+    let style = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | 0x0200_0000; // WS_CLIPCHILDREN, under the paper
     unsafe {
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, GetDpiForWindow(app().window.get()));
         let main = rect(app().window.get(), GetWindowRect);
@@ -98,6 +99,8 @@ fn create(w: H) {
     add("STATIC", &format!("&What should change in {what}?"), 0, 0);
     add("EDIT", "", ES_AUTOHSCROLL | WS_TABSTOP, INSTRUCTION);
     add("BUTTON", "&Revise", BS_DEFPUSHBUTTON | WS_TABSTOP, REVISE);
+    // As the bar of Ask Haven in Slyy Mailr turns blue: the revision's top edge, while Haven works.
+    add("STATIC", "", 0, WORKING);
     add(
         "STATIC",
         "Runs on Slyy Haven with the model your company set up. Nothing changes until you choose Replace.",
@@ -124,9 +127,10 @@ fn layout(w: H) {
     let place = |id: u16, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(item(id), x, y, cx, cy, 1) };
     place(0, pad, pad, width - 2 * pad, scale(20));
     let button = scale(96);
-    place(INSTRUCTION, pad, pad + scale(24), width - 3 * pad - button, scale(26));
+    place(INSTRUCTION, pad, pad + scale(23), width - 3 * pad - button, scale(28));
     place(REVISE, width - pad - button, pad + scale(23), button, scale(28));
     place(STATUS, pad, pad + scale(60), width - 2 * pad, scale(36));
+    place(WORKING, pad, pad + scale(98), width - 2 * pad, scale(2));
     place(RESULT, pad, pad + scale(100), width - 2 * pad, height - pad * 3 - scale(128));
     place(REPLACE, width - 2 * pad - 2 * button, height - pad - scale(28), button, scale(28));
     place(STOP, width - pad - button, height - pad - scale(28), button, scale(28));
@@ -135,11 +139,13 @@ fn layout(w: H) {
 fn show_status(text: &str) {
     PROBLEM.store(false, Ordering::Relaxed);
     announce(item(STATUS), text);
+    unsafe { InvalidateRect(item(WORKING), null(), 1) };
 }
 
 fn show_problem(text: &str) {
     PROBLEM.store(true, Ordering::Relaxed);
     announce(item(STATUS), text);
+    unsafe { InvalidateRect(item(WORKING), null(), 1) };
 }
 
 fn start() {
@@ -266,14 +272,27 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
             (*info)[6] = scale(440);
             (*info)[7] = scale(320);
         }
+        // Slyy Mailr's Haven card: paper, with the revision on white.
+        WM_ERASEBKGND => {
+            let back = if contrast() { GetSysColorBrush(COLOR_WINDOW) } else { brush(wp as H, PAPER) };
+            FillRect(wp as H, &rect(w, GetClientRect), back);
+            return 1;
+        }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-            let problem = lp as H == item(STATUS) && PROBLEM.load(Ordering::Relaxed);
-            return label_colours(wp as H, if problem { DANGER } else { INK }, WHITE);
+            let busy = job().is_some_and(|j| j.busy);
+            let (text, back) = match lp as H {
+                c if c == item(STATUS) && PROBLEM.load(Ordering::Relaxed) => (DANGER, PAPER),
+                c if c == item(STATUS) => (MUTED, PAPER),
+                c if c == item(RESULT) => (INK, WHITE),
+                c if c == item(WORKING) => (INK, if busy { ACCENT } else { PAPER }),
+                _ => (INK, PAPER),
+            };
+            return label_colours(wp as H, text, back);
         }
         // One blue button: Revise, the one Enter presses.
         WM_NOTIFY => {
             let from = core::ptr::read_unaligned(lp as *const NmHdr).from;
-            if let Some(r) = draw_button(lp, from == item(REVISE), false, WHITE) {
+            if let Some(r) = draw_button(lp, from == item(REVISE), false, PAPER) {
                 return r;
             }
         }
