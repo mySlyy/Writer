@@ -805,7 +805,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_NOTIFY => {
-            if core::ptr::read_unaligned(lp as *const NmHdr).code == EN_LINK {
+            let hdr = core::ptr::read_unaligned(lp as *const NmHdr);
+            if let Some(r) = draw_button(lp, hdr.from == a.export.get(), false, WHITE) {
+                return r;
+            }
+            if hdr.code == EN_LINK {
                 let link = core::ptr::read_unaligned(lp as *const EnLink);
                 if link.msg == WM_LBUTTONUP {
                     page::follow(link.chrg);
@@ -849,7 +853,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             DragFinish(wp as H);
             file::show(&narrow(&buf));
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H, false),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H, INK, WHITE),
         WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {
             if file::confirm_discard() {

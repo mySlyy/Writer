@@ -411,13 +411,20 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             if FIELDS.contains(&id) {
                 return DefWindowProcW(w, m, wp, lp);
             }
-            let brush = label_colours(wp as H, id == ERROR && text_of(lp as H) != HINT);
+            let problem = id == ERROR && text_of(lp as H) != HINT;
+            let brush = label_colours(wp as H, if problem { DANGER } else { INK }, WHITE);
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
                 return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
             }
             return brush;
         }
-        WM_CTLCOLORBTN => return label_colours(wp as H, false),
+        WM_CTLCOLORBTN => return label_colours(wp as H, INK, WHITE),
+        WM_NOTIFY => {
+            let id = GetDlgCtrlID(core::ptr::read_unaligned(lp as *const NmHdr).from) as u16;
+            if let Some(r) = draw_button(lp, id == SAVE, id == DELETE, WHITE) {
+                return r;
+            }
+        }
         WM_COLOURS => {
             match *alloc::boxed::Box::from_raw(lp as *mut Colours) {
                 Ok(c) => {

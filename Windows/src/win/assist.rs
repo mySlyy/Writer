@@ -267,7 +267,15 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
             (*info)[7] = scale(320);
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-            return label_colours(wp as H, lp as H == item(STATUS) && PROBLEM.load(Ordering::Relaxed))
+            let problem = lp as H == item(STATUS) && PROBLEM.load(Ordering::Relaxed);
+            return label_colours(wp as H, if problem { DANGER } else { INK }, WHITE);
+        }
+        // One blue button: Revise, the one Enter presses.
+        WM_NOTIFY => {
+            let from = core::ptr::read_unaligned(lp as *const NmHdr).from;
+            if let Some(r) = draw_button(lp, from == item(REVISE), false, WHITE) {
+                return r;
+            }
         }
         WM_UPDATE => update(*Box::from_raw(lp as *mut Update)),
         WM_DESTROY => {
