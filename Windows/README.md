@@ -6,7 +6,14 @@ one executable of about 220 KB with nothing else to install.
 ## Build
 
 Needs rustup and the Windows SDK from the Visual Studio Build Tools. `rust-toolchain.toml` picks Rust 1.99.0 with the
-MSVC toolchain, which rustup installs on first use. From this folder:
+MSVC toolchain. rustup will not install it from that file, because its channel names the MSVC host, so install it
+once by name:
+
+```
+rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --component rustfmt,clippy
+```
+
+Then, from this folder:
 
 ```
 cargo build --release
