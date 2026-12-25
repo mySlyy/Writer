@@ -24,29 +24,26 @@ public enum Markdown {
         }
         while i < lines.endIndex {
             let line = lines[i], trimmed = line.trimmed
-            var html = ""
-            if trimmed.isEmpty {
-                i += 1
-            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                i = fence(lines, from: i, into: &html)
+            var html = "", next = i + 1
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                next = fence(lines, from: i, into: &html)
             } else if let g = heading.groups(line) {
                 html = "<h\(g[1].count)>\(inline(g[2]))</h\(g[1].count)>\n"
-                i += 1
             } else if rule.groups(line) != nil {
                 html = "<hr>\n"
-                i += 1
             } else if trimmed.hasPrefix(">") {
-                i = quote(lines, from: i, into: &html)
+                next = quote(lines, from: i, into: &html)
             } else if i + 1 < lines.endIndex, line.contains("|"), lines[i + 1].contains("|"),
                       tableRule.groups(lines[i + 1]) != nil {
-                i = table(lines, from: i, into: &html)
+                next = table(lines, from: i, into: &html)
             } else if listItem.groups(line) != nil {
-                i = list(lines, from: i, into: &html)
-            } else {
+                next = list(lines, from: i, into: &html)
+            } else if !trimmed.isEmpty {
                 para.append(line)
                 i += 1
                 continue
             }
+            i = next
             // A block or a blank line ends the paragraph before it.
             flush()
             out += html
@@ -59,18 +56,18 @@ public enum Markdown {
     private static func fence(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
         let open = lines[start].trimmed
         let marker = String(open.prefix(3)), lang = open.dropFirst(3).trimmingCharacters(in: .whitespaces)
-        let code = lines[(start + 1)...].prefix { !$0.trimmed.hasPrefix(marker) }
+        let end = lines[(start + 1)...].firstIndex { $0.trimmed.hasPrefix(marker) } ?? lines.endIndex
         let cls = lang.isEmpty ? "" : " class=\"language-\(lang.htmlEscaped)\""
-        out += "<pre><code\(cls)>\(code.joined(separator: "\n").htmlEscaped)</code></pre>\n"
-        return min(code.endIndex + 1, lines.endIndex)
+        out += "<pre><code\(cls)>\(lines[(start + 1)..<end].joined(separator: "\n").htmlEscaped)</code></pre>\n"
+        return min(end + 1, lines.endIndex)
     }
 
     /// Consecutive "> " lines; their content is Markdown again (nested quotes, lists, code).
     private static func quote(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
-        let quoted = lines[start...].prefix { $0.trimmed.hasPrefix(">") }
-        let inner = quoted.map { $0.trimmed.dropFirst() }.map { String($0.hasPrefix(" ") ? $0.dropFirst() : $0) }
+        let end = lines[start...].firstIndex { !$0.trimmed.hasPrefix(">") } ?? lines.endIndex
+        let inner = lines[start..<end].map { $0.trimmed.dropFirst() }.map { String($0.hasPrefix(" ") ? $0.dropFirst() : $0) }
         out += "<blockquote>\n\(blocks(inner[...]))</blockquote>\n"
-        return quoted.endIndex
+        return end
     }
 
     /// Items of one kind (bullets or numbers). Lines indented under an item belong to it (nested lists, more text);
@@ -98,8 +95,7 @@ public enum Markdown {
         }
         let tag = ordered ? "ol" : "ul", number = Int(first[2].dropLast()) ?? 1
         out += "<\(tag)\(ordered && number != 1 ? " start=\"\(number)\"" : "")>\n"
-        out += items.map(itemHTML).joined()
-        out += "</\(tag)>\n"
+        out += items.map(itemHTML).joined() + "</\(tag)>\n"
         return i
     }
 
@@ -126,17 +122,15 @@ public enum Markdown {
             return "<tr>\(html.joined())</tr>\n"
         }
         out += "<table>\n<thead>\n\(row(lines[start], "th"))</thead>\n<tbody>\n"
-        let rows = lines[(start + 2)...].prefix { $0.contains("|") }
-        out += rows.map { row($0, "td") }.joined()
-        out += "</tbody>\n</table>\n"
-        return rows.endIndex
+        let end = lines[(start + 2)...].firstIndex { !$0.contains("|") } ?? lines.endIndex
+        out += lines[(start + 2)..<end].map { row($0, "td") }.joined() + "</tbody>\n</table>\n"
+        return end
     }
 
     private static func cells(_ line: String) -> [String] {
-        var t = line.trimmed
-        if t.hasPrefix("|") { t.removeFirst() }
-        if t.hasSuffix("|") { t.removeLast() }
-        return t.components(separatedBy: "|").map(\.trimmed)
+        let t = line.trimmed
+        return t.dropFirst(t.hasPrefix("|") ? 1 : 0).dropLast(t.hasSuffix("|") ? 1 : 0)
+            .components(separatedBy: "|").map(\.trimmed)
     }
 
     // MARK: Inline

@@ -13,6 +13,7 @@ struct EditorView: View {
     @SceneStorage("applyBranding") private var applyBranding = true
     @State private var preview = PreviewHandle()
     @State private var problem: String?
+    @State private var untitledID = UUID().uuidString
 
     /// This window's brand; a deleted or switched-off one falls back to the first usable brand; nil when none.
     private var picked: Brand? { library.store.usableBrand(id: windowBrand.isEmpty ? defaultBrand : windowBrand) }
@@ -42,13 +43,7 @@ struct EditorView: View {
                 Toggle("Apply branding", isOn: $applyBranding)
             }
             Button("Export PDF", systemImage: "doc.richtext") {
-                Task {
-                    do {
-                        try await exportPDF()
-                    } catch {
-                        problem = error.localizedDescription
-                    }
-                }
+                Task { await exportPDF() }
             }
                 .keyboardShortcut("p")
         }
@@ -59,17 +54,22 @@ struct EditorView: View {
         }
     }
 
-    /// The PDF goes to Downloads (named as the document, replacing an earlier export) and opens at once;
-    /// from there it can be attached to a mail.
-    private func exportPDF() async throws {
-        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let url = downloads.appendingPathComponent(title + ".pdf")
-        try await PDFExport.export(preview.webView, brand: brand, to: url)
-        // Opened in Preview (else the default PDF app).
-        if let viewer = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
-            _ = try await NSWorkspace.shared.open([url], withApplicationAt: viewer, configuration: .init())
-        } else {
-            NSWorkspace.shared.open(url)
+    /// The PDF goes to Downloads, named once it is whole (as the document, replacing this document's earlier export,
+    /// never another file: then "<title> 2.pdf"), and opens at once; from there it can be attached to a mail.
+    private func exportPDF() async {
+        do {
+            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+            let mark = (fileURL?.path ?? untitledID).pdfMark
+            let pdf = try await PDFExport.export(preview.webView, brand: brand, mark: mark)
+            let url = try title.writePDF(pdf, in: downloads, mark: mark)
+            // Opened in Preview (else the default PDF app).
+            if let viewer = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
+                _ = try await NSWorkspace.shared.open([url], withApplicationAt: viewer, configuration: .init())
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+        } catch {
+            problem = error.localizedDescription
         }
     }
 }

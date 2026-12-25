@@ -11,12 +11,12 @@ enum PDFExport {
     private static let side: CGFloat = 56
     private static let band: CGFloat = 84
 
-    static func export(_ webView: WKWebView?, brand: Brand?, to url: URL) async throws {
+    static func export(_ webView: WKWebView?, brand: Brand?, mark: String) async throws -> Data {
         guard let webView, let window = webView.window else { throw CocoaError(.fileWriteUnknown) }
         let pages = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: pages) }
         try await printPages(webView, window: window, to: pages)
-        try stamp(pages, brand: brand, logo: await logoImage(brand), to: url)
+        return try stamp(pages, brand: brand, logo: await logoImage(brand), mark: mark)
     }
 
     private static func printPages(_ webView: WKWebView, window: NSWindow, to url: URL) async throws {
@@ -45,10 +45,12 @@ enum PDFExport {
         return NSImage(data: data)
     }
 
-    /// Draws every page of `source` into `url` with the header and footer on top.
-    private static func stamp(_ source: URL, brand: Brand?, logo: NSImage?, to url: URL) throws {
+    /// Every page of `source` with header, footer and `mark` as Creator, in memory: no file is touched before it is whole.
+    private static func stamp(_ source: URL, brand: Brand?, logo: NSImage?, mark: String) throws -> Data {
+        let pdf = NSMutableData(), info = [kCGPDFContextCreator: mark] as CFDictionary
         guard let document = PDFDocument(url: source), var box = document.page(at: 0)?.bounds(for: .mediaBox),
-              let context = CGContext(url as CFURL, mediaBox: &box, nil) else { throw CocoaError(.fileWriteUnknown) }
+              let consumer = CGDataConsumer(data: pdf as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: &box, info) else { throw CocoaError(.fileWriteUnknown) }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         defer { NSGraphicsContext.current = nil }
         for index in 0..<document.pageCount {
@@ -64,6 +66,7 @@ enum PDFExport {
             context.endPDFPage()
         }
         context.closePDF()
+        return pdf as Data
     }
 
     private static func decorate(_ box: CGRect, brand: Brand, logo: NSImage?) {

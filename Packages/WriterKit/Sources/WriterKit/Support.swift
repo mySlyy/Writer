@@ -24,6 +24,22 @@ public extension String {
         }
         return String(data: data, encoding: .utf8) ?? (data.contains(0) ? nil : String(data: data, encoding: .windowsCP1252))
     }
+
+    /// The mark in the exports of the document `owner` (its path or window): a hash, so paths stay private.
+    var pdfMark: String { "Slyy Writer " + String(format: "%016llx", utf8.reduce(UInt64(5381)) { $0 &* 33 &+ UInt64($1) }) }
+
+    /// Writes `pdf` as "<title>.pdf", "<title> 2.pdf", … in `folder`: over a file with `mark` (this document's earlier
+    /// export) or as a new file. Never over another file, not even one that appeared while the PDF was made.
+    func writePDF(_ pdf: Data, in folder: URL, mark: String, number: Int = 1) throws -> URL {
+        let url = folder.appendingPathComponent((number == 1 ? self : "\(self) \(number)") + ".pdf")
+        let ours = (try? Data(contentsOf: url))?.range(of: Data(mark.utf8)) != nil
+        do {
+            try pdf.write(to: url, options: ours ? .atomic : .withoutOverwriting)
+            return url
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            return try writePDF(pdf, in: folder, mark: mark, number: number + 1)
+        }
+    }
 }
 
 extension NSRegularExpression {
