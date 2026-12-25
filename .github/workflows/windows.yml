@@ -37,8 +37,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # rustup will not install a toolchain file's channel that names a host, and this one names MSVC. The step
+      # installs the toolchain by the name the file gives, and the file then selects it.
       - name: Rust toolchain (pinned in rust-toolchain.toml)
-        run: rustup toolchain install
+        run: |
+          $channel = (Select-String -Path rust-toolchain.toml -Pattern '^channel = "(.+)"').Matches[0].Groups[1].Value
+          rustup toolchain install $channel --profile minimal --component rustfmt,clippy --no-self-update
 
       - name: Format
         run: cargo fmt --check
