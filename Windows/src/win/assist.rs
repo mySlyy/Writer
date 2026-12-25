@@ -89,7 +89,7 @@ fn item(id: u16) -> H {
 fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
     PROBLEM.store(false, Ordering::Relaxed);
-    let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, 0);
+    let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, false);
     let add = |class: &str, text: &str, style: u32, id: u16| {
         control(w, class, text, style, id, (0, 0, 0, 0), font);
     };
