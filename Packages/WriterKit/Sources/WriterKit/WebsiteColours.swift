@@ -76,9 +76,7 @@ public struct WebsiteColours {
     /// Attributes of every <img>, <link>, <meta> and <script> tag, keys lowercased, with "tag" for the tag's name.
     static func tags(_ html: String) -> [[String: String]] {
         tag.allGroups(html).map { g in
-            var attrs = ["tag": g[1].lowercased()]
-            for a in attribute.allGroups(g[2]) { attrs[a[1].lowercased()] = a[2] + a[3] }
-            return attrs
+            attribute.allGroups(g[2]).reduce(into: ["tag": g[1].lowercased()]) { $0[$1[1].lowercased()] = $1[2] + $1[3] }
         }
     }
 

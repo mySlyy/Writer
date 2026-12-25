@@ -18,61 +18,56 @@ public enum Markdown {
 
     static func blocks(_ lines: ArraySlice<String>) -> String {
         var out = "", para: [String] = [], i = lines.startIndex
-        func flush() {
-            if !para.isEmpty { out += "<p>\(inline(para.joined(separator: "\n")))</p>\n" }
-            para = []
-        }
         while i < lines.endIndex {
             let line = lines[i], trimmed = line.trimmed
             var html = "", next = i + 1
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                next = fence(lines, from: i, into: &html)
+                (html, next) = fence(lines, from: i)
             } else if let g = heading.groups(line) {
                 html = "<h\(g[1].count)>\(inline(g[2]))</h\(g[1].count)>\n"
             } else if rule.groups(line) != nil {
                 html = "<hr>\n"
             } else if trimmed.hasPrefix(">") {
-                next = quote(lines, from: i, into: &html)
+                (html, next) = quote(lines, from: i)
             } else if i + 1 < lines.endIndex, line.contains("|"), lines[i + 1].contains("|"),
                       tableRule.groups(lines[i + 1]) != nil {
-                next = table(lines, from: i, into: &html)
+                (html, next) = table(lines, from: i)
             } else if listItem.groups(line) != nil {
-                next = list(lines, from: i, into: &html)
+                (html, next) = list(lines, from: i)
             } else if !trimmed.isEmpty {
                 para.append(line)
-                i += 1
-                continue
             }
             i = next
-            // A block or a blank line ends the paragraph before it.
-            flush()
+            // A block, a blank line or the end of the text ends the paragraph before it.
+            if !para.isEmpty, !html.isEmpty || trimmed.isEmpty || i == lines.endIndex {
+                out += "<p>\(inline(para.joined(separator: "\n")))</p>\n"
+                para = []
+            }
             out += html
         }
-        flush()
         return out
     }
 
     /// A ``` or ~~~ block up to its closing fence (or the end): shown as written.
-    private static func fence(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
+    private static func fence(_ lines: ArraySlice<String>, from start: Int) -> (html: String, next: Int) {
         let open = lines[start].trimmed
         let marker = String(open.prefix(3)), lang = open.dropFirst(3).trimmingCharacters(in: .whitespaces)
         let end = lines[(start + 1)...].firstIndex { $0.trimmed.hasPrefix(marker) } ?? lines.endIndex
         let cls = lang.isEmpty ? "" : " class=\"language-\(lang.htmlEscaped)\""
-        out += "<pre><code\(cls)>\(lines[(start + 1)..<end].joined(separator: "\n").htmlEscaped)</code></pre>\n"
-        return min(end + 1, lines.endIndex)
+        let code = lines[(start + 1)..<end].joined(separator: "\n").htmlEscaped
+        return ("<pre><code\(cls)>\(code)</code></pre>\n", min(end + 1, lines.endIndex))
     }
 
     /// Consecutive "> " lines; their content is Markdown again (nested quotes, lists, code).
-    private static func quote(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
+    private static func quote(_ lines: ArraySlice<String>, from start: Int) -> (html: String, next: Int) {
         let end = lines[start...].firstIndex { !$0.trimmed.hasPrefix(">") } ?? lines.endIndex
         let inner = lines[start..<end].map { $0.trimmed.dropFirst() }.map { String($0.hasPrefix(" ") ? $0.dropFirst() : $0) }
-        out += "<blockquote>\n\(blocks(inner[...]))</blockquote>\n"
-        return end
+        return ("<blockquote>\n\(blocks(inner[...]))</blockquote>\n", end)
     }
 
     /// Items of one kind (bullets or numbers). Lines indented under an item belong to it (nested lists, more text);
     /// a blank line ends the list unless the list goes on after it.
-    private static func list(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
+    private static func list(_ lines: ArraySlice<String>, from start: Int) -> (html: String, next: Int) {
         let first = listItem.groups(lines[start])!
         let ordered = first[2].first!.isNumber
         func sameKind(_ m: [String]?) -> Bool { m.map { $0[2].first!.isNumber == ordered } ?? false }
@@ -94,9 +89,8 @@ public enum Markdown {
             i += 1
         }
         let tag = ordered ? "ol" : "ul", number = Int(first[2].dropLast()) ?? 1
-        out += "<\(tag)\(ordered && number != 1 ? " start=\"\(number)\"" : "")>\n"
-        out += items.map(itemHTML).joined() + "</\(tag)>\n"
-        return i
+        let numbering = ordered && number != 1 ? " start=\"\(number)\"" : ""
+        return ("<\(tag)\(numbering)>\n\(items.map(itemHTML).joined())</\(tag)>\n", i)
     }
 
     /// One <li>: its first line inline (with a checkbox for "[ ]" / "[x]"), the lines under it as blocks.
@@ -111,7 +105,7 @@ public enum Markdown {
     }
 
     /// A header row, a |---|:--:| rule (column alignment), then rows while lines have a "|".
-    private static func table(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
+    private static func table(_ lines: ArraySlice<String>, from start: Int) -> (html: String, next: Int) {
         let align = cells(lines[start + 1]).map { c in
             let side = ["", "left", "right", "center"][(c.hasPrefix(":") ? 1 : 0) + (c.hasSuffix(":") ? 2 : 0)]
             return side.isEmpty ? "" : " style=\"text-align:\(side)\""
@@ -121,10 +115,9 @@ public enum Markdown {
             let html = align.indices.map { "<\(tag)\(align[$0])>\(inline($0 < cs.count ? cs[$0] : ""))</\(tag)>" }
             return "<tr>\(html.joined())</tr>\n"
         }
-        out += "<table>\n<thead>\n\(row(lines[start], "th"))</thead>\n<tbody>\n"
         let end = lines[(start + 2)...].firstIndex { !$0.contains("|") } ?? lines.endIndex
-        out += lines[(start + 2)..<end].map { row($0, "td") }.joined() + "</tbody>\n</table>\n"
-        return end
+        let body = lines[(start + 2)..<end].map { row($0, "td") }.joined()
+        return ("<table>\n<thead>\n\(row(lines[start], "th"))</thead>\n<tbody>\n\(body)</tbody>\n</table>\n", end)
     }
 
     private static func cells(_ line: String) -> [String] {

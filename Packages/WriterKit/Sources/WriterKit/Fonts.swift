@@ -12,20 +12,17 @@ public struct FontLibrary {
 
     /// @font-face rules for these families, each with its file inside (a data: URL).
     public func faces(_ families: [String]) -> String {
-        let wanted = Set(families.map { $0.lowercased() })
-        return files().compactMap { url -> String? in
-            let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
-            guard parts.count == 2, wanted.contains(parts[0].lowercased()),
-                  let data = try? Data(contentsOf: url) else { return nil }
-            let weight = parts[1].filter { $0.isNumber || $0 == "-" }.replacingOccurrences(of: "-", with: " ")
-            return "@font-face { font-family: '\(PageTemplate.safeFont(parts[0]))'; font-weight: \(weight); "
-                + "src: url(data:font/\(url.pathExtension.lowercased());base64,\(data.base64EncodedString())); }"
-        }.joined(separator: "\n")
-    }
-
-    private func files() -> [URL] {
-        folders.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
+        let wanted = Set(families.map { $0.lowercased() }), disk = FileManager.default
+        return folders.flatMap { (try? disk.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
             .filter { ["ttf", "otf", "woff", "woff2"].contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .compactMap { url -> String? in
+                let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
+                guard parts.count == 2, wanted.contains(parts[0].lowercased()),
+                      let data = try? Data(contentsOf: url) else { return nil }
+                let weight = parts[1].filter { $0.isNumber || $0 == "-" }.replacingOccurrences(of: "-", with: " ")
+                return "@font-face { font-family: '\(PageTemplate.safeFont(parts[0]))'; font-weight: \(weight); "
+                    + "src: url(data:font/\(url.pathExtension.lowercased());base64,\(data.base64EncodedString())); }"
+            }.joined(separator: "\n")
     }
 }
