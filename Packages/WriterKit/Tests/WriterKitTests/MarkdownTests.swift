@@ -15,6 +15,14 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(Markdown.inline("a  \nb"), "a<br>\nb")
     }
 
+    /// U+0002 is the placeholder marker: placeholders typed in the text must not crash or loop.
+    func testTypedPlaceholdersAreText() {
+        XCTAssertEqual(Markdown.html("a\u{2}0\u{2}b"), "<p>a0b</p>\n")
+        XCTAssertEqual(Markdown.inline("`x` \u{2}5\u{2}"), "<code>x</code> 5")
+        XCTAssertEqual(Markdown.inline("`\u{2}0\u{2}`"), "<code>0</code>")
+        XCTAssertEqual(Markdown.inline("\u{2}99999999999999999999\u{2}"), "99999999999999999999")
+    }
+
     func testLinksAndImages() {
         XCTAssertEqual(Markdown.inline("[**Slyy**](https://slyy.ai \"Home\")"),
                        "<a href=\"https://slyy.ai\" title=\"Home\"><strong>Slyy</strong></a>")

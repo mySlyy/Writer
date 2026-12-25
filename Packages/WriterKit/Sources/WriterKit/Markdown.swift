@@ -160,7 +160,8 @@ public enum Markdown {
             return "\u{2}\(parked.count - 1)\u{2}"
         }
         func title(_ t: String) -> String { t.isEmpty ? "" : " title=\"\(t)\"" }
-        var s = codeSpan.replacing(in: text.htmlEscaped) { park("<code>\($0[1])</code>") }
+        let plain = text.replacingOccurrences(of: "\u{2}", with: "") // U+0002 marks placeholders: typed ones go
+        var s = codeSpan.replacing(in: plain.htmlEscaped) { park("<code>\($0[1])</code>") }
         s = image.replacing(in: s) { park("<img src=\"\(safe($0[2]))\" alt=\"\($0[1])\"\(title($0[3]))>") }
         s = link.replacing(in: s) { park("<a href=\"\(safe($0[2]))\"\(title($0[3]))>\(emphasis($0[1]))</a>") }
         s = autoLink.replacing(in: s) { park("<a href=\"\($0[1])\">\($0[1])</a>") }
@@ -176,8 +177,7 @@ public enum Markdown {
 
     /// No script links: javascript: and vbscript: URLs go nowhere.
     private static func safe(_ url: String) -> String {
-        let u = url.lowercased()
-        return u.hasPrefix("javascript:") || u.hasPrefix("vbscript:") ? "#" : url
+        ["javascript:", "vbscript:"].contains { url.lowercased().hasPrefix($0) } ? "#" : url
     }
 }
 
