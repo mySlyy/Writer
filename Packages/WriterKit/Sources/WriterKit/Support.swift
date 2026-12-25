@@ -14,6 +14,16 @@ public extension String {
         let v = Int(dropFirst(), radix: 16) ?? 0
         return [v >> 16 & 0xFF, v >> 8 & 0xFF, v & 0xFF]
     }
+
+    /// A text file's content without loss: UTF-16 with a byte order mark, UTF-8, else Windows-1252 if it has no NUL
+    /// byte (that means UTF-16 without a mark). nil when none fits: the file is refused, not damaged when saved.
+    static func decoding(file data: Data) -> String? {
+        let marks: [[UInt8]: Encoding] = [[0xFF, 0xFE]: .utf16LittleEndian, [0xFE, 0xFF]: .utf16BigEndian]
+        if let mark = marks[Array(data.prefix(2))] {
+            return String(data: data.dropFirst(2), encoding: mark)
+        }
+        return String(data: data, encoding: .utf8) ?? (data.contains(0) ? nil : String(data: data, encoding: .windowsCP1252))
+    }
 }
 
 extension NSRegularExpression {

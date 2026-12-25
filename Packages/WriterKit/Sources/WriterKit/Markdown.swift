@@ -59,26 +59,18 @@ public enum Markdown {
     private static func fence(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
         let open = lines[start].trimmed
         let marker = String(open.prefix(3)), lang = open.dropFirst(3).trimmingCharacters(in: .whitespaces)
-        var i = start + 1, code: [String] = []
-        while i < lines.endIndex, !lines[i].trimmed.hasPrefix(marker) {
-            code.append(lines[i])
-            i += 1
-        }
+        let code = lines[(start + 1)...].prefix { !$0.trimmed.hasPrefix(marker) }
         let cls = lang.isEmpty ? "" : " class=\"language-\(lang.htmlEscaped)\""
         out += "<pre><code\(cls)>\(code.joined(separator: "\n").htmlEscaped)</code></pre>\n"
-        return min(i + 1, lines.endIndex)
+        return min(code.endIndex + 1, lines.endIndex)
     }
 
     /// Consecutive "> " lines; their content is Markdown again (nested quotes, lists, code).
     private static func quote(_ lines: ArraySlice<String>, from start: Int, into out: inout String) -> Int {
-        var i = start, inner: [String] = []
-        while i < lines.endIndex, lines[i].trimmed.hasPrefix(">") {
-            let rest = lines[i].trimmed.dropFirst()
-            inner.append(String(rest.hasPrefix(" ") ? rest.dropFirst() : rest))
-            i += 1
-        }
+        let quoted = lines[start...].prefix { $0.trimmed.hasPrefix(">") }
+        let inner = quoted.map { $0.trimmed.dropFirst() }.map { String($0.hasPrefix(" ") ? $0.dropFirst() : $0) }
         out += "<blockquote>\n\(blocks(inner[...]))</blockquote>\n"
-        return i
+        return quoted.endIndex
     }
 
     /// Items of one kind (bullets or numbers). Lines indented under an item belong to it (nested lists, more text);
@@ -106,9 +98,7 @@ public enum Markdown {
         }
         let tag = ordered ? "ol" : "ul", number = Int(first[2].dropLast()) ?? 1
         out += "<\(tag)\(ordered && number != 1 ? " start=\"\(number)\"" : "")>\n"
-        for item in items {
-            out += itemHTML(item)
-        }
+        out += items.map(itemHTML).joined()
         out += "</\(tag)>\n"
         return i
     }
@@ -136,13 +126,10 @@ public enum Markdown {
             return "<tr>\(html.joined())</tr>\n"
         }
         out += "<table>\n<thead>\n\(row(lines[start], "th"))</thead>\n<tbody>\n"
-        var i = start + 2
-        while i < lines.endIndex, lines[i].contains("|") {
-            out += row(lines[i], "td")
-            i += 1
-        }
+        let rows = lines[(start + 2)...].prefix { $0.contains("|") }
+        out += rows.map { row($0, "td") }.joined()
         out += "</tbody>\n</table>\n"
-        return i
+        return rows.endIndex
     }
 
     private static func cells(_ line: String) -> [String] {

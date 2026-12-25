@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import WriterKit
 
 extension UTType {
     /// Declared in Info.plist (UTImportedTypeDeclarations): .md and .markdown files.
@@ -17,7 +18,8 @@ struct MarkdownDocument: FileDocument {
 
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        text = String(decoding: data, as: UTF8.self)
+        guard let decoded = String.decoding(file: data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        text = decoded
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
