@@ -1,0 +1,231 @@
+//! Files, JSON, haven.v1 lines and the RTF page: the parts of the Windows app that do not need a window.
+
+use writer::haven::{self, Event};
+use writer::json::{obj, s, Json};
+use writer::rtf::{self, Look, Picture};
+use writer::text::{decode, encode, Encoding, Format, Problem};
+
+#[test]
+fn files_keep_their_encoding_and_line_ends() {
+    let cases: [(&[u8], Encoding, bool); 5] = [
+        (b"# Hi\nwelt \xC3\xA4\n", Encoding::Utf8, false),
+        (b"# Hi\r\nwelt\r\n", Encoding::Utf8, true),
+        (b"\xEF\xBB\xBF# Hi\n", Encoding::Utf8Bom, false),
+        (b"\xFF\xFE#\0 \0\x3D\xD8\x00\xDE\r\0\n\0", Encoding::Utf16Le, true),
+        (b"\xFE\xFF\0#\0 \0\xE4\0\n", Encoding::Utf16Be, false),
+    ];
+    for (bytes, encoding, crlf) in cases {
+        let (text, format) = decode(bytes).unwrap();
+        assert_eq!(format, Format { encoding, crlf }, "{bytes:?}");
+        assert!(!text.contains('\r'));
+        assert_eq!(encode(&text, format), bytes, "written back byte for byte");
+    }
+    assert_eq!(decode(b"\xFF\xFE#\0 \0\x3D\xD8\x00\xDE").unwrap().0, "# \u{1F600}");
+    assert_eq!(decode(b"").unwrap(), (String::new(), Format::default()));
+}
+
+#[test]
+fn line_ends_are_normalised() {
+    let (text, format) = decode(b"a\r\nb\nc\rd").unwrap();
+    assert_eq!((text.as_str(), format.crlf), ("a\nb\nc\nd", true));
+    assert_eq!(encode("a\nb\r\nc", format), b"a\r\nb\r\nc", "the first line's ending is used for all");
+    assert_eq!(encode("a\r\nb", Format::default()), b"a\nb");
+}
+
+#[test]
+fn what_is_not_text_is_refused() {
+    assert_eq!(decode(b"PK\x03\x04\0\0"), Err(Problem::NotText), "NUL bytes without a UTF-16 mark");
+    assert_eq!(decode(b"\xFF\xFEa\0b"), Err(Problem::NotText), "odd UTF-16 length");
+    assert_eq!(decode(b"\xFF\xFE\x00\xD8a\0"), Err(Problem::NotText), "lone surrogate");
+    assert_eq!(decode(b"\xFF\xFEa\0\0\0"), Err(Problem::NotText), "NUL character");
+    assert_eq!(decode(b"Gr\xFC\xDFe"), Err(Problem::NotUtf8), "Windows-1252 is left to the app");
+    assert_eq!(decode(b"\xEF\xBB\xBFGr\xFC"), Err(Problem::NotUtf8));
+}
+
+#[test]
+fn json_reads_and_writes() {
+    let v = Json::parse(r#" {"a": [1, -2.5e1, true, null], "b": "x\"\\\/\n\u00e9\ud83d\ude00", "c": {}} "#).unwrap();
+    assert_eq!(v.get("a").unwrap().arr()[1].num(), Some(-25.0));
+    assert_eq!(v.get("b").and_then(Json::str), Some("x\"\\/\n\u{e9}\u{1F600}"));
+    assert_eq!(v.get("c"), Some(&Json::Obj(vec![])));
+    assert_eq!(v.get("missing"), None);
+    assert_eq!(Json::parse("\"\\ud83d\""), Some(s("\u{FFFD}")), "a lone surrogate is replaced");
+    for bad in ["", "{", "[1,]", "{\"a\" 1}", "\"a\u{1}\"", "1 2", "nul", "[1] x"] {
+        assert_eq!(Json::parse(bad), None, "{bad:?}");
+    }
+    let deep = |n: usize| "[".repeat(n) + &"]".repeat(n);
+    assert!(Json::parse(&deep(64)).is_some());
+    assert_eq!(Json::parse(&deep(65)), None, "too deep");
+    assert_eq!(Json::parse(&deep(100_000)), None, "no stack overflow");
+    let out = obj([("k", s("a\"b\\c\n\u{1}é")), ("n", Json::Num(-12.0)), ("l", Json::Arr(vec![Json::Bool(false)]))]);
+    assert_eq!(out.to_line(), r#"{"k":"a\"b\\c\n\u0001é","n":-12,"l":[false]}"#);
+    assert_eq!(Json::parse(&out.to_pretty()), Some(out.clone()));
+    assert_eq!(obj([("a", Json::Arr(vec![s("x")]))]).to_pretty(), "{\n  \"a\" : [\n    \"x\"\n  ]\n}");
+}
+
+#[test]
+fn haven_requests() {
+    let line = haven::request(1, "haven/initialize", haven::initialize("0.1.7"));
+    assert_eq!(
+        line,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"haven/initialize\",\"params\":{\"protocol\":\"haven.v1\",\
+         \"app\":{\"name\":\"Slyy Writer\",\"version\":\"0.1.7\"},\"capabilities\":{}}}\n"
+    );
+    assert_eq!(
+        haven::request(2, "grants/request", haven::grant()).trim_end(),
+        r#"{"jsonrpc":"2.0","id":2,"method":"grants/request","params":{"classes":["smart"]}}"#
+    );
+    let chat = haven::revise("# Doc\n", "Shorter");
+    assert_eq!(chat.get("class").and_then(Json::str), Some("smart"));
+    let messages = chat.get("messages").unwrap().arr();
+    assert_eq!(messages[0].get("role").and_then(Json::str), Some("system"));
+    assert_eq!(messages[1].get("content").and_then(Json::str), Some("Instruction: Shorter\n\nDocument:\n# Doc\n"));
+    assert_eq!(haven::cancel("s1").to_line(), r#"{"stream_id":"s1"}"#);
+}
+
+#[test]
+fn haven_events() {
+    let ok = haven::event(r#"{"jsonrpc":"2.0","id":3,"result":{"stream_id":"s1"}}"#);
+    assert_eq!(ok, Some(Event::Reply(3, Ok(obj([("stream_id", s("s1"))])))));
+    let denied = haven::event(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32003,"message":"grant denied"}}"#);
+    assert_eq!(denied, Some(Event::Reply(2, Err((-32003, "grant denied".into())))));
+    let delta = haven::event(r#"{"jsonrpc":"2.0","method":"chat/delta","params":{"stream_id":"s1","text":"Hi"}}"#);
+    assert_eq!(delta, Some(Event::Delta { stream: "s1".into(), text: "Hi".into(), finish: None, error: None }));
+    let failed = haven::event(concat!(
+        r#"{"jsonrpc":"2.0","method":"chat/delta","params":{"stream_id":"s1","finish":"error","#,
+        r#""error":{"code":-32007,"message":"slyyd down"}}}"#
+    ));
+    assert_eq!(
+        failed,
+        Some(Event::Delta {
+            stream: "s1".into(),
+            text: "".into(),
+            finish: Some("error".into()),
+            error: Some("slyyd down".into())
+        })
+    );
+    let decided =
+        haven::event(r#"{"jsonrpc":"2.0","method":"grants/decided","params":{"request_id":"r1","allowed":true}}"#);
+    assert_eq!(decided, Some(Event::Decided { request: "r1".into(), allowed: true }));
+    assert_eq!(haven::event(r#"{"jsonrpc":"2.0","method":"grants/decided","params":{}}"#), None);
+    assert_eq!(haven::event(r#"{"jsonrpc":"2.0","method":"other/thing"}"#), Some(Event::Other));
+    assert_eq!(haven::event("not json"), None);
+    assert_eq!(haven::explain(-32003, "x"), "Slyy Haven did not allow Writer to use AI. You can allow it in Haven.");
+    assert_eq!(haven::explain(-32603, "boom"), "Slyy Haven: boom");
+}
+
+#[test]
+fn revised_text() {
+    assert_eq!(haven::revised("  # New  \n", "# Old\n"), "# New\n");
+    assert_eq!(haven::revised("# New\n", "# Old"), "# New", "no line end when the original had none");
+    assert_eq!(haven::revised("```markdown\n# New\n```", "x\n"), "# New\n");
+    assert_eq!(haven::revised("```\n# New\n```\n", "x"), "# New");
+    let code = "```rust\nfn main() {}\n```";
+    assert_eq!(haven::revised(code, "x"), code, "a code block is the document, not a wrapper");
+    let inner = "```md\nText\n```\ncode\n```\n```";
+    assert_eq!(haven::revised(inner, "x"), inner, "a fence inside is kept as written");
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend(width.to_be_bytes());
+    b.extend(height.to_be_bytes());
+    b.extend([8, 6, 0, 0, 0]);
+    b
+}
+
+#[test]
+fn pictures() {
+    let p = Picture::new(png(200, 100)).unwrap();
+    assert_eq!((p.png, p.width, p.height), (true, 200, 100));
+    assert_eq!(p.fit(Some(390), 10_000), (780, 390), "26 pt high");
+    assert_eq!(p.fit(None, 1500), (1500, 750), "own size, narrowed to the text width");
+    assert!(p.rtf(780, 390).starts_with("{\\pict\\pngblip\\picw200\\pich100\\picwgoal780\\pichgoal390 89504e47"));
+    let jpeg = [&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0][..], &[0xFF, 0xC0, 0, 11, 8, 0, 50, 0, 80, 3, 1, 0]].concat();
+    let j = Picture::new(jpeg).unwrap();
+    assert_eq!((j.png, j.width, j.height), (false, 80, 50));
+    assert!(Picture::new(b"GIF89a\x01\0\x01\0".to_vec()).is_none());
+    assert!(Picture::new(b"<svg/>".to_vec()).is_none());
+    assert!(Picture::new(png(0, 10)).is_none());
+    assert!(Picture::new(vec![0xFF, 0xD8, 0xFF]).is_none(), "truncated");
+}
+
+#[test]
+fn data_urls() {
+    assert_eq!(rtf::data_url("data:image/png;base64,iVBORw0KGgo=").unwrap(), b"\x89PNG\r\n\x1a\n");
+    assert_eq!(rtf::data_url("data:text/plain,a%20b").unwrap(), b"a b");
+    assert_eq!(rtf::data_url("data:image/png;base64,!!"), None);
+    assert_eq!(rtf::percent_decoded("my%20logo%zz.png%"), "my logo%zz.png%");
+}
+
+#[test]
+fn rtf_page() {
+    let look = Look::of(None, 9000);
+    let html = "<h1>Title</h1><p>a{b}\\ \u{e9} \u{1F600} <a href=\"https://x.org/?q=&quot;\">x</a> \
+                <a href=\"javascript:alert(1)\">bad</a></p>";
+    let doc = rtf::document(html, &look, &mut |_| None);
+    assert!(doc.starts_with(
+        "{\\rtf1\\ansi\\deff0\\uc1{\\fonttbl{\\f0\\fnil Segoe UI;}{\\f1\\fmodern Consolas;}{\\f2\\fnil Segoe UI;}}"
+    ));
+    assert!(doc.contains("\\fs45") && doc.contains("Title"), "h1 at 30px");
+    assert!(doc.contains("a\\{b\\}\\\\ \\u233? \\u-10179?\\u-8704?"), "escaped: {doc}");
+    assert!(doc.contains("HYPERLINK \"https://x.org/?q=%22\""));
+    assert!(!doc.contains("javascript"), "only http, https and mailto links");
+    assert!(doc.contains("bad"), "the text of a refused link stays");
+    assert_eq!(
+        doc.matches('{').count() - doc.matches("\\{").count(),
+        doc.matches('}').count() - doc.matches("\\}").count()
+    );
+
+    let doc = rtf::document("<h1>T</h1><p>x</p>", &look, &mut |_| None);
+    assert!(doc.contains("\\plain\\fs22\\cf1 x\\par"), "a heading's size and weight end with it");
+    let table = "<table><tr><th>Item</th><th>A</th></tr><tr><td>Outline</td><td>B</td></tr></table>";
+    let doc = rtf::document(table, &look, &mut |_| None);
+    assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "columns as wide as their text: {doc}");
+    let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
+    let doc = rtf::document(&wide, &look, &mut |_| None);
+    assert!(doc.contains("\\cellx9000"), "narrowed to the page");
+
+    let mut brand = writer::brand::Brand::new("1", "ACME", "#D1002A", "zz");
+    brand.body_font = "Evil}{\\rtf;Font".into();
+    let look = Look::of(Some(&brand), 9000);
+    assert_eq!(
+        (look.primary, look.secondary, look.body_font.as_str()),
+        ((0xD1, 0, 0x2A), (0x0B, 0x57, 0xD0), "EvilrtfFont")
+    );
+    let mut asked = Vec::new();
+    let doc = rtf::document("<p><img src=\"logo.png\" alt=\"L\"></p>", &look, &mut |src| {
+        asked.push(src.to_string());
+        Picture::new(png(10, 10))
+    });
+    assert_eq!(asked, ["logo.png"]);
+    assert!(doc.contains("\\pngblip"));
+}
+
+/// Pictures beside the document or on a drive. Never a server share or a device path: Windows would open those
+/// over SMB and send this user's credentials to whoever a document names.
+#[test]
+fn local_picture_paths() {
+    let dir = r"C:\Docs";
+    assert_eq!(rtf::picture_path("logo.png", dir).as_deref(), Some(r"C:\Docs\logo.png"));
+    assert_eq!(rtf::picture_path("img/my%20logo.png", dir).as_deref(), Some(r"C:\Docs\img\my logo.png"));
+    assert_eq!(rtf::picture_path("../shared/logo.png", dir).as_deref(), Some(r"C:\Docs\..\shared\logo.png"));
+    assert_eq!(rtf::picture_path("D:/Pictures/logo.png", dir).as_deref(), Some(r"D:\Pictures\logo.png"));
+    // A document opened from a share may show the pictures beside it.
+    assert_eq!(rtf::picture_path("a.png", r"\\nas\team").as_deref(), Some(r"\\nas\team\a.png"));
+    let refused = [
+        "//server/share/x:y.png",
+        r"\\server\share\logo.png",
+        "%5C%5Cserver/share/a.png",
+        r"\/server/share/a.png",
+        r"\\?\C:\x.png",
+        r"\\.\pipe\x",
+        "/root.png",
+        "C:logo.png",
+        "file://server/share/a.png",
+        "x:y.png",
+    ];
+    for src in refused {
+        assert_eq!(rtf::picture_path(src, dir), None, "{src}");
+    }
+}

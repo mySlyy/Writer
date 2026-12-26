@@ -1,0 +1,28 @@
+[package]
+name = "slyy-writer"
+version = "0.1.7"
+edition = "2021"
+license = "MIT"
+description = "Slyy Writer for Windows: Markdown with a branded preview and PDF export, native Win32"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "writer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Writer"
+path = "src/main.rs"
+test = false
+bench = false
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true

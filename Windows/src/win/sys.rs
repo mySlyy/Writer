@@ -1,0 +1,596 @@
+//! The Win32 functions, structures and constants the app uses, declared by hand (no bindings crate), and the few
+//! helpers every module needs: UTF-16 strings, messages to controls, message boxes.
+
+#![allow(non_snake_case, clippy::upper_case_acronyms)]
+
+use alloc::{string::String, vec::Vec};
+use core::ffi::c_void;
+pub use core::ptr::{null, null_mut};
+
+pub type H = *mut c_void;
+pub type Proc = unsafe extern "system" fn(H, u32, usize, isize) -> isize;
+
+#[repr(C)]
+pub struct WndClass {
+    pub style: u32,
+    pub proc_: Proc,
+    pub extra: [i32; 2],
+    pub instance: H,
+    pub icon: H,
+    pub cursor: H,
+    pub brush: H,
+    pub menu: *const u16,
+    pub name: *const u16,
+}
+
+#[repr(C)]
+pub struct Msg {
+    pub hwnd: H,
+    pub message: u32,
+    pub wp: usize,
+    pub lp: isize,
+    pub time: u32,
+    pub pt: [i32; 2],
+    pub private: u32,
+}
+
+#[repr(C)]
+pub struct Accel {
+    pub virt: u8,
+    pub key: u16,
+    pub cmd: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[repr(C)]
+pub struct CharFormat {
+    pub size: u32,
+    pub mask: u32,
+    pub effects: u32,
+    pub height: i32,
+    pub offset: i32,
+    pub colour: u32,
+    pub charset: u8,
+    pub pitch: u8,
+    pub face: [u16; 32],
+    pub weight: u16,
+    pub spacing: i16,
+    pub back: u32,
+    pub lcid: u32,
+    pub cookie: u32,
+    pub style: i16,
+    pub kerning: u16,
+    pub underline: u8,
+    pub animation: u8,
+    pub author: u8,
+    pub underline_colour: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Range {
+    pub min: i32,
+    pub max: i32,
+}
+
+// richedit.h packs its structures to 4 bytes: on x64 a pointer after a 32-bit field is not 8-aligned.
+
+#[repr(C, packed(4))]
+pub struct GetText {
+    pub bytes: u32,
+    pub flags: u32,
+    pub codepage: u32,
+    pub default_char: *const u8,
+    pub used_default: *mut i32,
+}
+
+#[repr(C)]
+pub struct FormatRange {
+    pub dc: H,
+    pub target: H,
+    pub rc: Rect,
+    pub page: Rect,
+    pub chrg: Range,
+}
+
+#[repr(C)]
+pub struct NmHdr {
+    pub from: H,
+    pub id: usize,
+    pub code: u32,
+}
+
+#[repr(C, packed(4))]
+pub struct EnLink {
+    pub hdr: NmHdr,
+    pub msg: u32,
+    pub wp: usize,
+    pub lp: isize,
+    pub chrg: Range,
+}
+
+#[repr(C, packed(4))]
+pub struct EditStream {
+    pub cookie: usize,
+    pub error: u32,
+    pub callback: unsafe extern "system" fn(usize, *mut u8, i32, *mut i32) -> u32,
+}
+
+const _: () = assert!(size_of::<CharFormat>() == 116 && size_of::<GetText>() == 28);
+const _: () = assert!(size_of::<EnLink>() == 52 && size_of::<EditStream>() == 20);
+
+#[repr(C)]
+pub struct TextRange {
+    pub chrg: Range,
+    pub text: *mut u16,
+}
+
+#[repr(C)]
+pub struct OpenFile {
+    pub size: u32,
+    pub owner: H,
+    pub instance: H,
+    pub filter: *const u16,
+    pub custom: *mut u16,
+    pub max_custom: u32,
+    pub filter_index: u32,
+    pub file: *mut u16,
+    pub max_file: u32,
+    pub title: *mut u16,
+    pub max_title: u32,
+    pub dir: *const u16,
+    pub caption: *const u16,
+    pub flags: u32,
+    pub offset: u16,
+    pub ext_offset: u16,
+    pub def_ext: *const u16,
+    pub data: isize,
+    pub hook: H,
+    pub template: *const u16,
+    pub reserved: H,
+    pub reserved2: u32,
+    pub flags_ex: u32,
+}
+
+#[repr(C)]
+pub struct DocInfo {
+    pub size: i32,
+    pub name: *const u16,
+    pub output: *const u16,
+    pub datatype: *const u16,
+    pub kind: u32,
+}
+
+#[repr(C)]
+pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
+
+#[repr(C)]
+pub struct BitmapData {
+    pub width: u32,
+    pub height: u32,
+    pub stride: i32,
+    pub format: i32,
+    pub scan0: *mut u8,
+    pub reserved: usize,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    pub fn GetProcessHeap() -> H;
+    pub fn HeapAlloc(heap: H, flags: u32, size: usize) -> *mut u8;
+    pub fn HeapReAlloc(heap: H, flags: u32, p: *mut u8, size: usize) -> *mut u8;
+    pub fn HeapFree(heap: H, flags: u32, p: *mut u8) -> i32;
+    pub fn ExitProcess(code: u32) -> !;
+    pub fn GetModuleHandleW(name: *const u16) -> H;
+    pub fn GetModuleFileNameW(module: H, buf: *mut u16, len: u32) -> u32;
+    pub fn LoadLibraryW(name: *const u16) -> H;
+    pub fn GetCommandLineW() -> *const u16;
+    pub fn GetLastError() -> u32;
+    pub fn lstrlenW(s: *const u16) -> i32;
+    pub fn GetCurrentProcessId() -> u32;
+    pub fn GetCurrentProcess() -> H;
+    pub fn GetTickCount64() -> u64;
+    pub fn Sleep(ms: u32);
+    pub fn CreateThread(sa: H, stack: usize, start: unsafe extern "system" fn(H) -> u32, p: H, f: u32, id: H) -> H;
+    pub fn CreateFileW(name: *const u16, access: u32, share: u32, sa: H, disp: u32, flags: u32, tpl: H) -> H;
+    pub fn ReadFile(h: H, buf: *mut u8, len: u32, done: *mut u32, ov: H) -> i32;
+    pub fn WriteFile(h: H, buf: *const u8, len: u32, done: *mut u32, ov: H) -> i32;
+    pub fn FlushFileBuffers(h: H) -> i32;
+    pub fn GetFileSizeEx(h: H, size: *mut i64) -> i32;
+    pub fn CloseHandle(h: H) -> i32;
+    pub fn GetFileAttributesExW(name: *const u16, level: u32, data: *mut [u32; 9]) -> i32;
+    pub fn DeleteFileW(name: *const u16) -> i32;
+    pub fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    pub fn ReplaceFileW(to: *const u16, from: *const u16, backup: *const u16, flags: u32, a: H, b: H) -> i32;
+    pub fn CreateDirectoryW(name: *const u16, sa: H) -> i32;
+    pub fn FindFirstFileW(pattern: *const u16, data: *mut [u16; 296]) -> H;
+    pub fn FindNextFileW(h: H, data: *mut [u16; 296]) -> i32;
+    pub fn FindClose(h: H) -> i32;
+    pub fn MultiByteToWideChar(cp: u32, flags: u32, s: *const u8, n: i32, out: *mut u16, len: i32) -> i32;
+    pub fn FormatMessageW(flags: u32, src: H, id: u32, lang: u32, buf: *mut u16, len: u32, args: H) -> u32;
+    pub fn GetEnvironmentVariableW(name: *const u16, buf: *mut u16, len: u32) -> u32;
+    pub fn PeekNamedPipe(h: H, buf: H, len: u32, read: *mut u32, avail: *mut u32, left: *mut u32) -> i32;
+    pub fn GetNamedPipeServerProcessId(h: H, pid: *mut u32) -> i32;
+    pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> H;
+    pub fn LocalFree(p: H) -> H;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    pub fn RegisterClassW(c: *const WndClass) -> u16;
+    pub fn CreateWindowExW(
+        ex: u32,
+        class: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: H,
+        menu: H,
+        instance: H,
+        param: H,
+    ) -> H;
+    pub fn DefWindowProcW(w: H, m: u32, wp: usize, lp: isize) -> isize;
+    pub fn GetMessageW(m: *mut Msg, w: H, a: u32, b: u32) -> i32;
+    pub fn PeekMessageW(m: *mut Msg, w: H, a: u32, b: u32, remove: u32) -> i32;
+    pub fn TranslateMessage(m: *const Msg) -> i32;
+    pub fn DispatchMessageW(m: *const Msg) -> isize;
+    pub fn TranslateAcceleratorW(w: H, a: H, m: *const Msg) -> i32;
+    pub fn IsDialogMessageW(w: H, m: *const Msg) -> i32;
+    pub fn CreateAcceleratorTableW(a: *const Accel, n: i32) -> H;
+    pub fn PostQuitMessage(code: i32);
+    pub fn PostMessageW(w: H, m: u32, wp: usize, lp: isize) -> i32;
+    pub fn SendMessageW(w: H, m: u32, wp: usize, lp: isize) -> isize;
+    pub fn MoveWindow(w: H, x: i32, y: i32, cx: i32, cy: i32, repaint: i32) -> i32;
+    pub fn SetWindowPos(w: H, after: H, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    pub fn ShowWindow(w: H, cmd: i32) -> i32;
+    pub fn DestroyWindow(w: H) -> i32;
+    pub fn EnableWindow(w: H, on: i32) -> i32;
+    pub fn SetWindowTextW(w: H, t: *const u16) -> i32;
+    pub fn GetWindowTextW(w: H, t: *mut u16, n: i32) -> i32;
+    pub fn GetWindowTextLengthW(w: H) -> i32;
+    pub fn GetClientRect(w: H, r: *mut Rect) -> i32;
+    pub fn GetWindowRect(w: H, r: *mut Rect) -> i32;
+    pub fn InvalidateRect(w: H, r: *const Rect, erase: i32) -> i32;
+    pub fn SetFocus(w: H) -> H;
+    pub fn GetFocus() -> H;
+    pub fn GetAncestor(w: H, flags: u32) -> H;
+    pub fn SetForegroundWindow(w: H) -> i32;
+    pub fn SetCapture(w: H) -> H;
+    pub fn ReleaseCapture() -> i32;
+    pub fn LoadCursorW(instance: H, name: *const u16) -> H;
+    pub fn SetCursor(c: H) -> H;
+    pub fn LoadIconW(instance: H, name: *const u16) -> H;
+    pub fn CreateMenu() -> H;
+    pub fn CreatePopupMenu() -> H;
+    pub fn AppendMenuW(m: H, flags: u32, id: usize, text: *const u16) -> i32;
+    pub fn TrackPopupMenu(m: H, flags: u32, x: i32, y: i32, r: i32, w: H, rc: *const Rect) -> i32;
+    pub fn SetTimer(w: H, id: usize, ms: u32, f: H) -> usize;
+    pub fn KillTimer(w: H, id: usize) -> i32;
+    pub fn MessageBoxW(w: H, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    pub fn GetDpiForWindow(w: H) -> u32;
+    pub fn SystemParametersInfoForDpi(action: u32, param: u32, data: H, ini: u32, dpi: u32) -> i32;
+    pub fn GetSysColor(i: i32) -> u32;
+    pub fn GetSysColorBrush(i: i32) -> H;
+    pub fn FillRect(dc: H, r: *const Rect, brush: H) -> i32;
+    pub fn BeginPaint(w: H, ps: *mut [u8; 72]) -> H;
+    pub fn EndPaint(w: H, ps: *const [u8; 72]) -> i32;
+    pub fn DrawTextW(dc: H, t: *const u16, n: i32, r: *mut Rect, flags: u32) -> i32;
+    pub fn GetCursorPos(p: *mut [i32; 2]) -> i32;
+    pub fn ScreenToClient(w: H, p: *mut [i32; 2]) -> i32;
+    pub fn GetDlgItem(w: H, id: i32) -> H;
+    pub fn GetDlgCtrlID(w: H) -> i32;
+    pub fn AdjustWindowRectExForDpi(r: *mut Rect, style: u32, menu: i32, ex: u32, dpi: u32) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    pub fn CreateFontIndirectW(lf: *const [u8; 92]) -> H;
+    pub fn CreateFontW(
+        h: i32,
+        w: i32,
+        esc: i32,
+        orient: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strike: u32,
+        charset: u32,
+        precision: u32,
+        clip: u32,
+        quality: u32,
+        pitch: u32,
+        face: *const u16,
+    ) -> H;
+    pub fn DeleteObject(o: H) -> i32;
+    pub fn SelectObject(dc: H, o: H) -> H;
+    pub fn CreateSolidBrush(c: u32) -> H;
+    pub fn SetTextColor(dc: H, c: u32) -> u32;
+    pub fn SetBkMode(dc: H, mode: i32) -> i32;
+    pub fn AddFontResourceExW(name: *const u16, flags: u32, reserved: H) -> i32;
+    pub fn CreateDCW(driver: *const u16, device: *const u16, port: *const u16, mode: *const u8) -> H;
+    pub fn DeleteDC(dc: H) -> i32;
+    pub fn GetDeviceCaps(dc: H, i: i32) -> i32;
+    pub fn StartDocW(dc: H, d: *const DocInfo) -> i32;
+    pub fn EndDoc(dc: H) -> i32;
+    pub fn AbortDoc(dc: H) -> i32;
+    pub fn StartPage(dc: H) -> i32;
+    pub fn EndPage(dc: H) -> i32;
+}
+
+#[link(name = "comdlg32")]
+extern "system" {
+    pub fn GetOpenFileNameW(o: *mut OpenFile) -> i32;
+    pub fn GetSaveFileNameW(o: *mut OpenFile) -> i32;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    pub fn ShellExecuteW(w: H, verb: *const u16, file: *const u16, args: *const u16, dir: *const u16, show: i32) -> H;
+    pub fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: H, path: *mut *mut u16) -> i32;
+    pub fn DragAcceptFiles(w: H, accept: i32);
+    pub fn DragQueryFileW(drop: H, i: u32, buf: *mut u16, len: u32) -> u32;
+    pub fn DragFinish(drop: H);
+    pub fn SHChangeNotify(event: i32, flags: u32, a: H, b: H);
+    pub fn CommandLineToArgvW(line: *const u16, n: *mut i32) -> *mut *mut u16;
+}
+
+#[link(name = "ole32")]
+extern "system" {
+    pub fn OleInitialize(reserved: H) -> i32;
+    pub fn CoTaskMemFree(p: H);
+}
+
+#[link(name = "advapi32")]
+extern "system" {
+    pub fn RegGetValueW(key: isize, sub: *const u16, name: *const u16, f: u32, t: H, d: H, n: *mut u32) -> i32;
+    pub fn RegSetKeyValueW(key: isize, sub: *const u16, name: *const u16, t: u32, d: *const u8, n: u32) -> i32;
+    pub fn OpenProcessToken(process: H, access: u32, token: *mut H) -> i32;
+    pub fn GetTokenInformation(token: H, class: u32, buf: H, len: u32, out: *mut u32) -> i32;
+    pub fn ConvertSidToStringSidW(sid: H, out: *mut *mut u16) -> i32;
+    pub fn EqualSid(a: H, b: H) -> i32;
+    pub fn GetSidSubAuthorityCount(sid: H) -> *mut u8;
+    pub fn GetSidSubAuthority(sid: H, n: u32) -> *mut u32;
+    pub fn GetSecurityInfo(
+        h: H,
+        kind: u32,
+        info: u32,
+        owner: *mut H,
+        group: H,
+        dacl: H,
+        sacl: *mut H,
+        sd: *mut H,
+    ) -> u32;
+    pub fn GetAce(acl: H, i: u32, ace: *mut H) -> i32;
+    pub fn SystemFunction036(buf: *mut u8, len: u32) -> u8;
+}
+
+#[link(name = "winhttp")]
+extern "system" {
+    pub fn WinHttpOpen(agent: *const u16, access: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> H;
+    pub fn WinHttpConnect(session: H, host: *const u16, port: u16, reserved: u32) -> H;
+    pub fn WinHttpOpenRequest(
+        c: H,
+        verb: *const u16,
+        path: *const u16,
+        version: *const u16,
+        referrer: *const u16,
+        types: *const *const u16,
+        flags: u32,
+    ) -> H;
+    pub fn WinHttpSetOption(h: H, option: u32, buf: *const core::ffi::c_void, len: u32) -> i32;
+    pub fn WinHttpSetTimeouts(h: H, resolve: i32, connect: i32, send: i32, receive: i32) -> i32;
+    pub fn WinHttpSendRequest(r: H, headers: *const u16, len: u32, data: H, n: u32, total: u32, ctx: usize) -> i32;
+    pub fn WinHttpReceiveResponse(r: H, reserved: H) -> i32;
+    pub fn WinHttpQueryHeaders(r: H, level: u32, name: *const u16, buf: H, len: *mut u32, index: *mut u32) -> i32;
+    pub fn WinHttpReadData(r: H, buf: *mut u8, len: u32, read: *mut u32) -> i32;
+    pub fn WinHttpCloseHandle(h: H) -> i32;
+}
+
+#[link(name = "gdiplus")]
+extern "system" {
+    pub fn GdiplusStartup(token: *mut usize, input: *const [usize; 3], output: H) -> i32;
+    pub fn GdipCreateBitmapFromStream(stream: H, bitmap: *mut H) -> i32;
+    pub fn GdipGetImageWidth(image: H, w: *mut u32) -> i32;
+    pub fn GdipGetImageHeight(image: H, h: *mut u32) -> i32;
+    pub fn GdipGetImageThumbnail(image: H, w: u32, h: u32, thumb: *mut H, cb: H, data: H) -> i32;
+    pub fn GdipBitmapLockBits(bitmap: H, rect: *const [i32; 4], mode: u32, format: i32, data: *mut BitmapData) -> i32;
+    pub fn GdipBitmapUnlockBits(bitmap: H, data: *mut BitmapData) -> i32;
+    pub fn GdipDisposeImage(image: H) -> i32;
+    pub fn GdipCreateFromHDC(dc: H, graphics: *mut H) -> i32;
+    pub fn GdipDrawImageRectI(graphics: H, image: H, x: i32, y: i32, w: i32, h: i32) -> i32;
+    pub fn GdipDeleteGraphics(graphics: H) -> i32;
+    pub fn GdipSetPageUnit(graphics: H, unit: u32) -> i32;
+}
+
+#[link(name = "shlwapi")]
+extern "system" {
+    pub fn SHCreateMemStream(data: *const u8, len: u32) -> H;
+}
+
+// Window messages and styles.
+pub const WM_CREATE: u32 = 0x0001;
+pub const WM_DESTROY: u32 = 0x0002;
+pub const WM_SIZE: u32 = 0x0005;
+pub const WM_ACTIVATE: u32 = 0x0006;
+pub const WM_SETFOCUS: u32 = 0x0007;
+pub const WM_SETREDRAW: u32 = 0x000B;
+pub const WM_PAINT: u32 = 0x000F;
+pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_QUERYENDSESSION: u32 = 0x0011;
+pub const WM_SETCURSOR: u32 = 0x0020;
+pub const WM_GETMINMAXINFO: u32 = 0x0024;
+pub const WM_SETFONT: u32 = 0x0030;
+pub const WM_NOTIFY: u32 = 0x004E;
+pub const WM_CONTEXTMENU: u32 = 0x007B;
+pub const WM_COMMAND: u32 = 0x0111;
+pub const WM_TIMER: u32 = 0x0113;
+pub const WM_CTLCOLORBTN: u32 = 0x0135;
+pub const WM_CTLCOLORSTATIC: u32 = 0x0138;
+pub const WM_MOUSEMOVE: u32 = 0x0200;
+pub const WM_LBUTTONDOWN: u32 = 0x0201;
+pub const WM_LBUTTONUP: u32 = 0x0202;
+pub const WM_LBUTTONDBLCLK: u32 = 0x0203;
+pub const WM_DROPFILES: u32 = 0x0233;
+pub const WM_DPICHANGED: u32 = 0x02E0;
+pub const WM_CUT: u32 = 0x0300;
+pub const WM_COPY: u32 = 0x0301;
+pub const WM_CLEAR: u32 = 0x0303;
+pub const WM_UNDO: u32 = 0x0304;
+pub const WM_APP: u32 = 0x8000;
+
+pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+pub const WS_CHILD: u32 = 0x4000_0000;
+pub const WS_VISIBLE: u32 = 0x1000_0000;
+pub const WS_VSCROLL: u32 = 0x0020_0000;
+pub const WS_TABSTOP: u32 = 0x0001_0000;
+pub const WS_CAPTION: u32 = 0x00C0_0000;
+pub const WS_SYSMENU: u32 = 0x0008_0000;
+pub const WS_THICKFRAME: u32 = 0x0004_0000;
+pub const WS_EX_CLIENTEDGE: u32 = 0x200;
+pub const CW_USEDEFAULT: i32 = i32::MIN;
+pub const ES_MULTILINE: u32 = 0x4;
+pub const ES_CENTER: u32 = 0x1;
+pub const ES_RIGHT: u32 = 0x2;
+pub const ES_AUTOVSCROLL: u32 = 0x40;
+pub const ES_AUTOHSCROLL: u32 = 0x80;
+pub const ES_NOHIDESEL: u32 = 0x100;
+pub const ES_READONLY: u32 = 0x800;
+pub const ES_WANTRETURN: u32 = 0x1000;
+pub const ES_SAVESEL: u32 = 0x8000;
+pub const BS_PUSHBUTTON: u32 = 0;
+pub const BS_DEFPUSHBUTTON: u32 = 1;
+pub const BS_AUTOCHECKBOX: u32 = 3;
+pub const CBS_DROPDOWNLIST: u32 = 3;
+pub const LBS_NOTIFY: u32 = 1;
+pub const SS_NOTIFY: u32 = 0x100;
+
+pub const BM_GETCHECK: u32 = 0xF0;
+pub const BM_SETCHECK: u32 = 0xF1;
+pub const CB_ADDSTRING: u32 = 0x143;
+pub const CB_GETCURSEL: u32 = 0x147;
+pub const CB_RESETCONTENT: u32 = 0x14B;
+pub const CB_SETCURSEL: u32 = 0x14E;
+pub const CBN_SELCHANGE: u32 = 1;
+pub const LB_ADDSTRING: u32 = 0x180;
+pub const LB_RESETCONTENT: u32 = 0x184;
+pub const LB_SETCURSEL: u32 = 0x186;
+pub const LB_GETCURSEL: u32 = 0x188;
+pub const LBN_SELCHANGE: u32 = 1;
+pub const EN_CHANGE: u32 = 0x300;
+pub const EN_LINK: u32 = 0x70B;
+pub const EM_SETSEL: u32 = 0xB1;
+pub const EM_REPLACESEL: u32 = 0xC2;
+pub const EM_SETREADONLY: u32 = 0xCF;
+pub const EM_EXGETSEL: u32 = 0x434;
+pub const EM_EXLIMITTEXT: u32 = 0x435;
+pub const EM_EXSETSEL: u32 = 0x437;
+pub const EM_FORMATRANGE: u32 = 0x439;
+pub const EM_SETCHARFORMAT: u32 = 0x444;
+pub const EM_SETEVENTMASK: u32 = 0x445;
+pub const EM_GETOLEINTERFACE: u32 = 0x43C;
+pub const EM_GETTEXTRANGE: u32 = 0x44B;
+pub const EM_SETBKGNDCOLOR: u32 = 0x443;
+pub const EM_SETRECT: u32 = 0xB3;
+pub const EM_PASTESPECIAL: u32 = 0x440;
+pub const EM_REDO: u32 = 0x454;
+pub const EM_SETTEXTEX: u32 = 0x461;
+pub const EM_GETTEXTEX: u32 = 0x45E;
+pub const EM_GETTEXTLENGTHEX: u32 = 0x45F;
+pub const PM_REMOVE: u32 = 1;
+pub const EM_GETSCROLLPOS: u32 = 0x4DD;
+pub const EM_SETSCROLLPOS: u32 = 0x4DE;
+pub const EM_SETEDITSTYLE: u32 = 0x4CC;
+pub const EM_SETEDITSTYLEEX: u32 = 0x513;
+pub const EM_SETTYPOGRAPHYOPTIONS: u32 = 0x4CA;
+pub const ENM_CHANGE: u32 = 1;
+pub const ENM_LINK: u32 = 0x0400_0000;
+pub const CFM_ALL: u32 = 0xF800_003F;
+pub const CFM_BACKCOLOR: u32 = 0x0400_0000;
+pub const CFE_BOLD: u32 = 1;
+pub const CFE_AUTOBACKCOLOR: u32 = 0x0400_0000;
+pub const CF_UNICODETEXT: usize = 13;
+
+pub const MB_OK: u32 = 0;
+pub const MB_YESNO: u32 = 4;
+pub const MB_YESNOCANCEL: u32 = 3;
+pub const MB_ICONERROR: u32 = 0x10;
+pub const MB_ICONWARNING: u32 = 0x30;
+pub const MB_ICONINFO: u32 = 0x40;
+pub const IDYES: i32 = 6;
+pub const IDNO: i32 = 7;
+pub const IDOK: usize = 1;
+pub const IDCANCEL: usize = 2;
+
+pub const COLOR_WINDOW: i32 = 5;
+pub const COLOR_HIGHLIGHT: i32 = 13;
+pub const COLOR_BTNFACE: i32 = 15;
+
+pub const GENERIC_READ: u32 = 0x8000_0000;
+pub const GENERIC_WRITE: u32 = 0x4000_0000;
+pub const INVALID: H = -1isize as H;
+pub const HKCU: isize = 0x8000_0001u32 as i32 as isize;
+
+/// A Rust string as a NUL-terminated UTF-16 one.
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+/// UTF-16 up to its NUL (or the end) as a Rust string; unpaired surrogates become U+FFFD.
+pub fn narrow(w: &[u16]) -> String {
+    let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+    char::decode_utf16(w[..end].iter().copied()).map(|c| c.unwrap_or('\u{FFFD}')).collect()
+}
+
+/// A NUL-terminated UTF-16 string from the system, without its NUL.
+pub unsafe fn from_ptr(p: *const u16) -> Vec<u16> {
+    core::slice::from_raw_parts(p, lstrlenW(p) as usize).to_vec()
+}
+
+pub fn send(w: H, m: u32, wp: usize, lp: isize) -> isize {
+    unsafe { SendMessageW(w, m, wp, lp) }
+}
+
+pub fn text_of(w: H) -> String {
+    let n = unsafe { GetWindowTextLengthW(w) } as usize;
+    let mut buf = alloc::vec![0u16; n + 1];
+    unsafe { GetWindowTextW(w, buf.as_mut_ptr(), buf.len() as i32) };
+    narrow(&buf)
+}
+
+pub fn set_text(w: H, s: &str) {
+    unsafe { SetWindowTextW(w, wide(s).as_ptr()) };
+}
+
+pub fn ask(owner: H, text: &str, kind: u32) -> i32 {
+    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide("Slyy Writer").as_ptr(), kind) }
+}
+
+/// The system's message for an error code.
+pub fn error_text(code: u32) -> String {
+    let mut buf = [0u16; 512];
+    let n = unsafe { FormatMessageW(0x1200, null_mut(), code, 0, buf.as_mut_ptr(), 512, null_mut()) } as usize;
+    let text = narrow(&buf[..n]);
+    if text.trim().is_empty() {
+        alloc::format!("Error {code}.")
+    } else {
+        String::from(text.trim())
+    }
+}
+
+/// 16 random bytes from the system (RtlGenRandom).
+pub fn random() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    unsafe { SystemFunction036(b.as_mut_ptr(), 16) };
+    b
+}

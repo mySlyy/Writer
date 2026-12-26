@@ -1,0 +1,319 @@
+//! The page: the preview (RichEdit showing the RTF of the branded page), its pictures and links, the fonts that
+//! ship with the app, and the A4 PDF with the brand's header and footer on every page.
+
+use super::app::{app, brand, dpi, markdown, scale};
+use super::file::{self, known, FOLDERID_DOWNLOADS};
+use super::{net, sys::*};
+use alloc::{format, string::String, vec::Vec};
+use writer::brand::{footer_html, header_html, Brand};
+use writer::rtf::{self, data_url, Look, Picture};
+
+/// The app's fonts (Fonts beside Writer.exe) and the user's (%APPDATA%\Slyy Writer\Fonts), for this process only.
+pub fn load_fonts() {
+    let mut exe = [0u16; 1024];
+    unsafe { GetModuleFileNameW(null_mut(), exe.as_mut_ptr(), 1024) };
+    let exe = narrow(&exe);
+    let dir = exe.rsplit_once('\\').map_or("", |d| d.0);
+    for folder in [format!("{dir}\\Fonts"), file::data_file("Fonts")] {
+        let mut found = [0u16; 296];
+        let h = unsafe { FindFirstFileW(wide(&format!("{folder}\\*")).as_ptr(), &mut found) };
+        if h == INVALID {
+            continue;
+        }
+        loop {
+            let name = narrow(&found[22..]);
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".ttf") || lower.ends_with(".otf") {
+                unsafe { AddFontResourceExW(wide(&format!("{folder}\\{name}")).as_ptr(), 0x10, null_mut()) };
+                // FR_PRIVATE
+            }
+            if unsafe { FindNextFileW(h, &mut found) } == 0 {
+                break;
+            }
+        }
+        unsafe { FindClose(h) };
+    }
+}
+
+/// A picture for the page: a data: URL, a file beside the document, or (once downloaded) one from the web.
+fn picture(src: &str) -> Option<Picture> {
+    let lower = src.to_ascii_lowercase();
+    if lower.starts_with("data:") {
+        return Picture::new(data_url(src)?);
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Picture::new(net::picture(src)?);
+    }
+    let path = app().path.borrow().clone();
+    let dir = path.rsplit_once('\\').map(|d| d.0)?;
+    Picture::new(file::read(&rtf::picture_path(src, dir)?).ok()?)
+}
+
+/// The preview's text width in twips at the window's DPI.
+fn preview_width() -> i32 {
+    let mut rc = Rect::default();
+    unsafe { GetClientRect(app().preview.get(), &mut rc) };
+    let px = (rc.right - 2 * scale(36) - scale(4)).max(scale(120));
+    px * 1440 / dpi()
+}
+
+/// RTF of the page: the brand's header and footer around the Markdown, or the Markdown alone.
+fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
+    let mut html = String::new();
+    if let (Some(b), true) = (brand, framed) {
+        html += &header_html(b);
+    }
+    html += &writer::markdown::html(&markdown());
+    if let (Some(b), true) = (brand, framed) {
+        html += &footer_html(b);
+    }
+    rtf::document(&html, &Look::of(brand, width), &mut picture)
+}
+
+/// Lays the page out again, keeping the scroll position.
+pub fn render() {
+    let preview = app().preview.get();
+    let rtf = page_rtf(brand().as_ref(), preview_width(), true);
+    let mut scroll = [0i32; 2];
+    send(preview, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
+    send(preview, WM_SETREDRAW, 0, 0);
+    set_rtf(preview, &rtf);
+    send(preview, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
+    send(preview, WM_SETREDRAW, 1, 0);
+    unsafe { InvalidateRect(preview, null(), 1) };
+}
+
+/// RTF into a RichEdit. Pictures only go into a control that is not read-only, so it is writable while loading.
+fn set_rtf(w: H, rtf: &str) {
+    let mut bytes = Vec::from(rtf.as_bytes());
+    bytes.push(0);
+    send(w, EM_SETREADONLY, 0, 0);
+    let how = [0u32, 65001]; // SETTEXTEX: ST_DEFAULT, UTF-8
+    send(w, EM_SETTEXTEX, how.as_ptr() as usize, bytes.as_ptr() as isize);
+    send(w, EM_SETREADONLY, 1, 0);
+}
+
+/// A clicked link opens in the browser or the mail app; nothing else is opened.
+pub fn follow(range: Range) {
+    let mut buf = alloc::vec![0u16; (range.max - range.min).clamp(0, 4096) as usize + 1];
+    let mut tr =
+        TextRange { chrg: Range { min: range.min, max: range.min + buf.len() as i32 - 1 }, text: buf.as_mut_ptr() };
+    send(app().preview.get(), EM_GETTEXTRANGE, 0, &mut tr as *mut TextRange as isize);
+    let text = narrow(&buf);
+    // A link field's text starts with its hidden instruction: HYPERLINK "url".
+    let url = match text.split_once("HYPERLINK \"") {
+        Some((_, rest)) => rest.split('"').next().unwrap_or(""),
+        None => text.trim(),
+    };
+    let lower = url.to_ascii_lowercase();
+    if ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
+        unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), null(), null(), 1) };
+    }
+}
+
+// PDF: A4, as WriterKit's PDFExport: 56 pt side margins, 84 pt bands for header and footer.
+
+const SIDE: i32 = 56;
+const BAND: i32 = 84;
+const A4: (i32, i32) = (595, 842);
+
+struct Sheet {
+    dc: H,
+    dpi: (i32, i32),
+    offset: (i32, i32),
+}
+
+impl Sheet {
+    /// A point (1/72 inch) from the page's top left as device units.
+    fn at(&self, x: f32, y: f32) -> (i32, i32) {
+        ((x * self.dpi.0 as f32 / 72.0) as i32 - self.offset.0, (y * self.dpi.1 as f32 / 72.0) as i32 - self.offset.1)
+    }
+
+    fn fill(&self, x: f32, y: f32, w: f32, h: f32, colour: u32) {
+        let (l, t) = self.at(x, y);
+        let (r, b) = self.at(x + w, y + h);
+        let brush = unsafe { CreateSolidBrush(colour) };
+        unsafe {
+            FillRect(self.dc, &Rect { left: l, top: t, right: r.max(l + 1), bottom: b.max(t + 1) }, brush);
+            DeleteObject(brush);
+        }
+    }
+
+    /// One line of text whose box ends `bottom` points from the top; `align` 0 left, 1 centre, 2 right.
+    fn line(&self, text: &str, bottom: f32, size: f32, bold: bool, colour: u32, align: u32) {
+        let height = -(size * self.dpi.1 as f32 / 72.0) as i32;
+        let face = wide("Segoe UI");
+        let weight = if bold { 700 } else { 400 };
+        let font = unsafe { CreateFontW(height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) };
+        let (l, b) = self.at(SIDE as f32, bottom);
+        let (r, t) = self.at((A4.0 - SIDE) as f32, bottom - 3.0 * size);
+        let mut rc = Rect { left: l, top: t, right: r, bottom: b };
+        let flags = 0x20 | 0x8 | 0x800 | align; // DT_SINGLELINE | DT_BOTTOM | DT_NOPREFIX
+        let w: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let old = SelectObject(self.dc, font);
+            SetBkMode(self.dc, 1);
+            SetTextColor(self.dc, colour);
+            DrawTextW(self.dc, w.as_ptr(), w.len() as i32, &mut rc, flags);
+            SelectObject(self.dc, old);
+            DeleteObject(font);
+        }
+    }
+}
+
+fn colour_of(hex: &str) -> u32 {
+    let (r, g, b) = writer::brand::safe_colour(hex, (0, 0, 0));
+    r as u32 | (g as u32) << 8 | (b as u32) << 16
+}
+
+/// The PDF goes to Downloads, named as the document (an earlier export replaced), and opens at once.
+pub fn export() {
+    let a = app();
+    let title = file::title();
+    let out = format!("{}\\{title}.pdf", known(&FOLDERID_DOWNLOADS, ""));
+    let fail = |why: &str| {
+        ask(a.window.get(), &format!("The PDF could not be made.\n\n{why}"), MB_OK | MB_ICONERROR);
+    };
+    let out_w = wide(&out);
+    if unsafe { DeleteFileW(out_w.as_ptr()) } == 0 && file::stamp(&out).is_some() {
+        return fail(&format!("{out} is open in another program. Close it, then export again."));
+    }
+    // DEVMODEW: dmSize, dmFields (DM_ORIENTATION | DM_PAPERSIZE), portrait, A4.
+    let mut mode = [0u8; 220];
+    mode[68..70].copy_from_slice(&220u16.to_le_bytes());
+    mode[72..76].copy_from_slice(&3u32.to_le_bytes());
+    mode[76..78].copy_from_slice(&1u16.to_le_bytes());
+    mode[78..80].copy_from_slice(&9u16.to_le_bytes());
+    let printer = wide("Microsoft Print to PDF");
+    let dc = unsafe { CreateDCW(wide("WINSPOOL").as_ptr(), printer.as_ptr(), null(), mode.as_ptr()) };
+    if dc.is_null() {
+        return fail("Writer makes PDFs with the printer \"Microsoft Print to PDF\", which is not installed.");
+    }
+    let caps = |i: i32| unsafe { GetDeviceCaps(dc, i) };
+    let sheet = Sheet { dc, dpi: (caps(88), caps(90)), offset: (caps(112), caps(113)) };
+    let brand = brand();
+    let width = (A4.0 - 2 * SIDE) * 20;
+    // The body is laid out by a RichEdit no one sees, from the same RTF as the preview without header and footer.
+    let body = unsafe {
+        let class = wide("RICHEDIT50W");
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            null(),
+            ES_MULTILINE,
+            0,
+            0,
+            800,
+            600,
+            a.window.get(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        )
+    };
+    send(body, EM_EXLIMITTEXT, 0, 0x7FFF_FFFE);
+    send(body, EM_SETEDITSTYLE, 0x20000, 0x20000);
+    set_rtf(body, &page_rtf(brand.as_ref(), width, false));
+    let name = wide(&title);
+    let doc = DocInfo { size: 40, name: name.as_ptr(), output: out_w.as_ptr(), datatype: null(), kind: 0 };
+    let twips = |pt: i32, offset: i32, dpi: i32| pt * 20 - offset * 1440 / dpi;
+    let mut fr = FormatRange {
+        dc,
+        target: dc,
+        rc: Rect {
+            left: twips(SIDE, sheet.offset.0, sheet.dpi.0),
+            top: twips(BAND, sheet.offset.1, sheet.dpi.1),
+            right: twips(A4.0 - SIDE, sheet.offset.0, sheet.dpi.0),
+            bottom: twips(A4.1 - BAND, sheet.offset.1, sheet.dpi.1),
+        },
+        page: Rect { left: 0, top: 0, right: A4.0 * 20, bottom: A4.1 * 20 },
+        chrg: Range { min: 0, max: -1 },
+    };
+    let rc = fr.rc;
+    // Characters as ranges count them (paragraph ends once, not as CR LF): GTL_PRECISE | GTL_NUMCHARS.
+    let length = send(body, EM_GETTEXTLENGTHEX, [10u32, 1200].as_ptr() as usize, 0) as i32;
+    let mut starts = Vec::from([0]);
+    loop {
+        (fr.rc, fr.chrg) = (rc, Range { min: *starts.last().unwrap_or(&0), max: -1 });
+        let next = send(body, EM_FORMATRANGE, 0, &fr as *const FormatRange as isize) as i32;
+        if next <= fr.chrg.min || next >= length {
+            break;
+        }
+        starts.push(next);
+    }
+    let logo = brand.as_ref().filter(|b| !b.logo_url.is_empty()).and_then(|b| logo_bytes(&b.logo_url));
+    let mut ok = unsafe { StartDocW(dc, &doc) } > 0;
+    for (n, start) in starts.iter().enumerate() {
+        ok = ok && unsafe { StartPage(dc) } > 0;
+        if !ok {
+            break;
+        }
+        (fr.rc, fr.chrg) = (rc, Range { min: *start, max: -1 });
+        send(body, EM_FORMATRANGE, 1, &fr as *const FormatRange as isize);
+        decorate(&sheet, brand.as_ref(), logo.as_deref(), n + 1, starts.len());
+        ok = unsafe { EndPage(dc) } > 0;
+    }
+    send(body, EM_FORMATRANGE, 0, 0);
+    unsafe {
+        DestroyWindow(body);
+        if ok {
+            EndDoc(dc)
+        } else {
+            AbortDoc(dc)
+        };
+        DeleteDC(dc);
+    }
+    if !ok {
+        return fail("Windows could not print to \"Microsoft Print to PDF\".");
+    }
+    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) };
+}
+
+fn logo_bytes(url: &str) -> Option<Vec<u8>> {
+    if url.to_ascii_lowercase().starts_with("data:") {
+        data_url(url)
+    } else {
+        net::fetch(url, 8 << 20)
+    }
+}
+
+/// Every page: the brand's logo or name and a rule on top, the footer with the page number below.
+fn decorate(sheet: &Sheet, brand: Option<&Brand>, logo: Option<&[u8]>, page: usize, pages: usize) {
+    if let Some(b) = brand {
+        let primary = colour_of(&b.primary);
+        if !logo.is_some_and(|l| draw_logo(sheet, l)) {
+            sheet.line(&b.name, 50.0, 14.0, true, primary, 0);
+        }
+        sheet.fill(SIDE as f32, (BAND - 16) as f32 - 1.5, (A4.0 - 2 * SIDE) as f32, 1.5, primary);
+    }
+    let parts = brand.cloned().unwrap_or_else(Brand::template).footer_parts(page, pages);
+    let rows = parts.iter().map(Vec::len).max().unwrap_or(0);
+    for (column, lines) in parts.iter().enumerate() {
+        for (row, text) in lines.iter().enumerate() {
+            let bottom = (A4.1 - 30) as f32 - (rows - 1 - row) as f32 * 10.0;
+            sheet.line(text, bottom, 7.5, false, 0x808080, column as u32);
+        }
+    }
+    if let (Some(b), true) = (brand, rows > 0) {
+        let y = (A4.1 - 30 - rows as i32 * 10 - 4) as f32 - 0.5;
+        sheet.fill(SIDE as f32, y, (A4.0 - 2 * SIDE) as f32, 0.5, colour_of(&b.primary));
+    }
+}
+
+/// The logo 26 pt high (at most 220 pt wide), 30 pt from the top; false when it can't be read.
+fn draw_logo(sheet: &Sheet, bytes: &[u8]) -> bool {
+    net::with_image(bytes, |image| unsafe {
+        let (mut w, mut h, mut graphics) = (0u32, 0u32, null_mut());
+        GdipGetImageWidth(image, &mut w);
+        GdipGetImageHeight(image, &mut h);
+        let width = (w as f32 * 26.0 / h.max(1) as f32).min(220.0);
+        let height = width * h as f32 / w.max(1) as f32;
+        let (x, y) = sheet.at(SIDE as f32, 30.0);
+        let (r, b) = sheet.at(SIDE as f32 + width, 30.0 + height);
+        GdipCreateFromHDC(sheet.dc, &mut graphics);
+        GdipSetPageUnit(graphics, 2); // UnitPixel: a printer's default unit is 1/100 inch
+        GdipDrawImageRectI(graphics, image, x, y, r - x, b - y);
+        GdipDeleteGraphics(graphics);
+    })
+    .is_some()
+}
