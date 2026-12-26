@@ -1,12 +1,19 @@
 # Slyy Writer for Windows
 
 A native Win32 build of Slyy Writer: the same Markdown editor, branded preview and PDF export as the macOS app, in
-one executable of about 230 KB with nothing else to install.
+one executable of about 220 KB with nothing else to install.
 
 ## Build
 
 Needs rustup and the Windows SDK from the Visual Studio Build Tools. `rust-toolchain.toml` picks Rust 1.99.0 with the
-MSVC toolchain, which rustup installs on first use. From this folder:
+MSVC toolchain. rustup will not install it from that file, because its channel names the MSVC host, so install it
+once by name:
+
+```
+rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --component rustfmt,clippy
+```
+
+Then, from this folder:
 
 ```
 cargo build --release
@@ -15,6 +22,18 @@ cargo test
 
 The program is `target\release\Writer.exe`. For the brand fonts (Hanken Grotesk, Martian Mono), copy
 `..\App\Resources\Fonts` next to it as `Fonts`; without them the page uses Segoe UI and Consolas.
+
+## Package
+
+```
+.\package.ps1
+```
+
+builds `target\package\SlyyWriter-<version>-windows-x64.zip` with Writer.exe, the fonts and their licences (SIL Open
+Font License 1.1), the MIT licence and the read-me for users (`package\README.txt`), and `SHA256SUMS.txt` beside it.
+The same Writer.exe gives the same zip; outside a git checkout, set `SOURCE_DATE_EPOCH` to date it.
+`.github/workflows/windows.yml` runs rustfmt, clippy, the tests (release and debug) and the package, and fails when
+Writer.exe grows past 250 KB.
 
 ## Layout
 
@@ -25,5 +44,6 @@ The program is `target\release\Writer.exe`. For the brand fonts (Hanken Grotesk,
 
 ## Haven
 
-The Haven menu talks to a Slyy Haven on this computer over its named pipe (`haven.v1`). Writer holds no model keys
-and calls no model itself. Without Haven everything else works.
+The Haven menu talks to a Slyy Haven on this computer over its named pipe, `\\.\pipe\slyy-haven-<user SID>` or
+the pipe in `HAVEN_SOCKET`, with the `haven.v1` messages. Writer holds no model keys and calls no model itself.
+Without Haven everything else works.

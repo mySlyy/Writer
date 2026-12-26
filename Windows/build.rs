@@ -5,7 +5,6 @@
 use std::{env, fs, path::PathBuf};
 
 const ICONS: &str = "../App/Resources/Assets.xcassets/AppIcon.appiconset";
-const VERSION: [u16; 3] = [0, 1, 7];
 
 fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("writer.res");
@@ -26,7 +25,11 @@ fn main() {
     resource(&mut res, 14, 1, &group);
     resource(&mut res, 16, 1, &version());
     println!("cargo:rerun-if-changed=writer.manifest");
-    resource(&mut res, 24, 1, &fs::read("writer.manifest").unwrap());
+    let manifest = fs::read_to_string("writer.manifest").unwrap();
+    // The manifest names the version as well: a release that changes only Cargo.toml stops here.
+    let named = format!("name=\"Slyy.Writer\" version=\"{}.0\"", env::var("CARGO_PKG_VERSION").unwrap());
+    assert!(manifest.contains(&named), "writer.manifest should say {named}");
+    resource(&mut res, 24, 1, manifest.as_bytes());
     fs::write(&out, res).unwrap();
     // /Brepro: no link time in the file, so the same source builds the same bytes. /DEPENDENTLOADFLAG: the DLLs
     // Writer imports come from System32 only, never from the folder it was started in (such as Downloads).
@@ -52,9 +55,11 @@ fn pad(v: &mut Vec<u8>) {
     v.resize(v.len().next_multiple_of(4), 0);
 }
 
-/// VS_VERSIONINFO: the numbers, and the names Explorer and Task Manager show.
+/// VS_VERSIONINFO: the numbers (Cargo.toml's version), and the names Explorer and Task Manager show.
 fn version() -> Vec<u8> {
-    let [major, minor, patch] = VERSION.map(u32::from);
+    let part = |name: &str| env::var(name).unwrap().parse::<u32>().unwrap();
+    let [major, minor, patch] =
+        ["CARGO_PKG_VERSION_MAJOR", "CARGO_PKG_VERSION_MINOR", "CARGO_PKG_VERSION_PATCH"].map(part);
     let fixed =
         [0xFEEF04BD, 0x10000, major << 16 | minor, patch << 16, major << 16 | minor, patch << 16, 0x3F, 0, 0x40004, 1];
     let fixed: Vec<u8> = fixed.iter().chain(&[0, 0, 0]).flat_map(|w: &u32| w.to_le_bytes()).collect();
