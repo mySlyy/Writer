@@ -110,6 +110,18 @@ fn hostile_pages_are_read_in_one_pass() {
     }
 }
 
+/// A "<" that starts no tag name, as in "1 < 2", "<<", "</p>" or "<3", is passed over and the tag after it still read.
+#[test]
+fn stray_brackets_are_passed_over() {
+    let page = r#"1 < 2 <<img src="a.png"> </p><3 <link rel="icon" href="/i.ico"><>"#;
+    let pair = |k: &str, v: &str| (String::from(k), String::from(v));
+    let expected = vec![
+        vec![pair("tag", "img"), pair("src", "a.png")],
+        vec![pair("tag", "link"), pair("rel", "icon"), pair("href", "/i.ico")],
+    ];
+    assert_eq!(web::tags(page), expected);
+}
+
 #[test]
 fn urls() {
     assert_eq!(web::resolve("https://a.example/x/y.html", "../z.png").as_deref(), Some("https://a.example/z.png"));
