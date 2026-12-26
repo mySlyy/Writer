@@ -224,6 +224,7 @@ extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> H;
     pub fn GetModuleFileNameW(module: H, buf: *mut u16, len: u32) -> u32;
     pub fn LoadLibraryExW(name: *const u16, file: H, flags: u32) -> H;
+    pub fn SetDefaultDllDirectories(flags: u32) -> i32;
     pub fn GetCommandLineW() -> *const u16;
     pub fn GetLastError() -> u32;
     pub fn lstrlenW(s: *const u16) -> i32;

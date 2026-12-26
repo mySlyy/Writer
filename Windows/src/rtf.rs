@@ -128,26 +128,12 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// PNG or JPEG bytes with their size read from the header; None for other formats (SVG, WebP, GIF...).
+    /// PNG or JPEG bytes with their size read from the header; None for other formats (SVG, WebP, GIF...) and for
+    /// a size too large to decode (see `brand::sane_size`).
     pub fn new(data: Vec<u8>) -> Option<Picture> {
-        let be = |b: &[u8]| b.iter().fold(0u32, |v, &x| v << 8 | x as u32);
-        if data.starts_with(b"\x89PNG\r\n\x1a\n") && data.len() > 24 && &data[12..16] == b"IHDR" {
-            let (width, height) = (be(&data[16..20]), be(&data[20..24]));
-            return (width > 0 && height > 0).then_some(Picture { png: true, width, height, data });
-        }
-        if !data.starts_with(&[0xFF, 0xD8]) {
-            return None;
-        }
-        let mut i = 2;
-        while i + 9 < data.len() && data[i] == 0xFF {
-            let (kind, len) = (data[i + 1], be(&data[i + 2..i + 4]) as usize);
-            if (0xC0..=0xCF).contains(&kind) && !matches!(kind, 0xC4 | 0xC8 | 0xCC) {
-                let (height, width) = (be(&data[i + 5..i + 7]), be(&data[i + 7..i + 9]));
-                return (width > 0 && height > 0).then_some(Picture { png: false, width, height, data });
-            }
-            i += 2 + len;
-        }
-        None
+        let (width, height) = crate::brand::logo_size(&data)?;
+        let png = data.starts_with(b"\x89PNG");
+        (png || data.starts_with(&[0xFF, 0xD8])).then_some(Picture { png, width, height, data })
     }
 
     /// The picture at `width` x `height` twips.

@@ -199,6 +199,11 @@ fn pictures() {
     assert!(Picture::new(b"<svg/>".to_vec()).is_none());
     assert!(Picture::new(png(0, 10)).is_none());
     assert!(Picture::new(vec![0xFF, 0xD8, 0xFF]).is_none(), "truncated");
+    // RichEdit decodes what a small file claims: past 16384 px a side or 16 megapixels it is not a picture.
+    assert!(Picture::new(png(20_000, 20_000)).is_none());
+    assert!(Picture::new(png(5000, 5000)).is_none());
+    let huge = [&[0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8][..], &[0xFF, 0xFF, 0xFF, 0xFF], &[3, 1, 0x11, 0]].concat();
+    assert!(Picture::new(huge).is_none());
 }
 
 #[test]

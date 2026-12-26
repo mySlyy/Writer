@@ -74,5 +74,10 @@ extern "C" fn __CxxFrameHandler3(_: usize, _: usize, _: usize, _: usize) -> i32 
 
 #[no_mangle]
 extern "system" fn start() -> ! {
-    unsafe { ExitProcess(win::app::run()) }
+    // DLLs that Windows loads later by name (WindowsCodecs, say) also come from System32 only, never from the
+    // folder Writer was started in (such as Downloads).
+    unsafe {
+        SetDefaultDllDirectories(0x800); // LOAD_LIBRARY_SEARCH_SYSTEM32
+        ExitProcess(win::app::run())
+    }
 }

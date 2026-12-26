@@ -4,10 +4,10 @@
 use super::app::{app, WM_PICTURE};
 use super::{page, sys::*};
 use alloc::{boxed::Box, string::String, vec::Vec};
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
-/// Runs `job` on a new thread.
-pub fn thread(job: impl FnOnce() + Send + 'static) {
+/// Runs `job` on a new thread; false when none could be made.
+pub fn thread(job: impl FnOnce() + Send + 'static) -> bool {
     type Job = Box<dyn FnOnce() + Send>;
     unsafe extern "system" fn run(p: H) -> u32 {
         Box::from_raw(p as *mut Job)();
@@ -20,6 +20,7 @@ pub fn thread(job: impl FnOnce() + Send + 'static) {
     } else {
         unsafe { CloseHandle(h) };
     }
+    !h.is_null()
 }
 
 /// Hands `value` to a window's thread (lParam: the Box); dropped here if the window is gone.
@@ -114,33 +115,51 @@ fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
     ok.then_some(body)
 }
 
+// A page can name thousands of web pictures of up to 8 MB each: a few download at a time, and past 32 MB kept no
+// more are downloaded (they show their alt text). Both only change on the UI thread.
+static FETCHING: AtomicUsize = AtomicUsize::new(0);
+static WAITING: AtomicBool = AtomicBool::new(false);
+
 /// A web picture for the page: from the cache, else None now and a download that renders the page again.
 pub fn picture(url: &str) -> Option<Vec<u8>> {
     let a = app();
     if let Some((_, bytes)) = a.pictures.borrow().iter().find(|p| p.0 == url) {
         return bytes.clone();
     }
+    let kept: usize = a.pictures.borrow().iter().filter_map(|p| p.1.as_ref().map(Vec::len)).sum();
+    if kept >= 32 << 20 {
+        return None;
+    }
+    if FETCHING.load(Ordering::Relaxed) >= 4 {
+        WAITING.store(true, Ordering::Relaxed); // asked for again when a download ends
+        return None;
+    }
     a.pictures.borrow_mut().push((url.into(), None));
     let (url, window) = (String::from(url), a.window.get() as usize);
-    thread(move || {
+    let started = thread(move || {
         let bytes = fetch(&url, 8 << 20);
         post(window, WM_PICTURE, (url, bytes));
     });
+    if started {
+        FETCHING.fetch_add(1, Ordering::Relaxed);
+    }
     None
 }
 
 pub fn arrived((url, bytes): (String, Option<Vec<u8>>)) {
+    FETCHING.fetch_sub(1, Ordering::Relaxed);
     let got = bytes.is_some();
     if let Some(slot) = app().pictures.borrow_mut().iter_mut().find(|p| p.0 == url) {
         slot.1 = bytes;
     }
-    if got {
+    if got || WAITING.swap(false, Ordering::Relaxed) {
         page::render();
     }
 }
 
 /// A GDI+ image of PNG, JPEG, GIF or BMP bytes, given to `use_it` (the stream must outlive the image).
 pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
+    writer::brand::logo_size(bytes)?;
     // 0 not started, 1 starting, 2 ready: a second thread waits, as GDI+ refuses images before it has started.
     static GDIPLUS: AtomicU8 = AtomicU8::new(0);
     if GDIPLUS.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
@@ -157,12 +176,18 @@ pub fn with_image<T>(bytes: &[u8], use_it: impl FnOnce(H) -> T) -> Option<T> {
     }
     let mut image = null_mut();
     let result = (unsafe { GdipCreateBitmapFromStream(stream, &mut image) } == 0).then(|| {
-        let r = use_it(image);
+        // The size GDI+ found, which may differ from what the header walk read.
+        let (mut w, mut h) = (0u32, 0u32);
+        unsafe {
+            GdipGetImageWidth(image, &mut w);
+            GdipGetImageHeight(image, &mut h);
+        }
+        let r = writer::brand::sane_size(w, h).then(|| use_it(image));
         unsafe { GdipDisposeImage(image) };
         r
     });
     unsafe { super::app::com::<unsafe extern "system" fn(H) -> u32>(stream, 2)(stream) };
-    result
+    result.flatten()
 }
 
 /// A logo's pixels as 0xRRGGBBAA (premultiplied), scaled to at most 256 px as the macOS app reads them.

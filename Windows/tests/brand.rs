@@ -1,6 +1,8 @@
 //! WriterKit's BrandTests on the same fixtures: website colours, the brand store, the page's header and footer.
 
-use writer::brand::{footer_html, header_html, new_id, readable, safe_colour, safe_font, Brand, BrandStore};
+use writer::brand::{
+    footer_html, header_html, logo_size, new_id, readable, safe_colour, safe_font, sane_size, Brand, BrandStore,
+};
 use writer::web::{self, Site};
 
 const HOME: &str = r##"<html><head><title>ACME Tools | Home</title><meta name="theme-color" content="#d1002a">
@@ -91,6 +93,21 @@ fn fallbacks() {
     let touch = web::logo(r#"<link rel="apple-touch-icon" href="/t.png">"#, SITE, "");
     assert_eq!(touch.as_deref(), Some("https://acme.example/t.png"));
     assert_eq!(web::css_colours("color: #333; background: #fff", ""), None);
+}
+
+/// A page made to be slow to read takes no longer than its size: each of these took minutes when every "<", "logo"
+/// or "rgb(" was read to the end of the page again.
+#[test]
+fn hostile_pages_are_read_in_one_pass() {
+    let n = 1 << 18;
+    let pages = ["<".repeat(4 * n) + ">", "logo".repeat(n), "logo/".repeat(n), "rgb(".repeat(n) + ")"];
+    for page in &pages {
+        let start = std::time::Instant::now();
+        assert!(web::tags(page).is_empty());
+        assert_eq!(web::logo(page, SITE, page), None);
+        assert_eq!(web::css_colours(page, page), None);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{} took {:?}", &page[..5], start.elapsed());
+    }
 }
 
 #[test]
@@ -198,4 +215,55 @@ fn loopback_hosts() {
     {
         assert!(!web::loopback(host), "{host}");
     }
+}
+
+/// Only PNG, JPEG, GIF and BMP logos reach GDI+ (it would also read TIFF, icons and metafiles), and only of a size
+/// that can be decoded: a small file can claim a picture of gigabytes.
+#[test]
+fn logo_formats_and_sizes() {
+    let png = |w: u32, h: u32| {
+        [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes(), &[8, 6, 0, 0, 0]].concat()
+    };
+    assert_eq!(logo_size(&png(120, 40)), Some((120, 40)));
+    assert_eq!(logo_size(&png(4096, 4096)), Some((4096, 4096)));
+    assert_eq!(logo_size(&png(0, 40)), None);
+    assert_eq!(logo_size(&png(20_000, 20_000)), None);
+    assert_eq!(logo_size(&png(100_000, 10)), None);
+    assert_eq!(logo_size(&png(120, 40)[..20]), None);
+    // JPEG: the size in the frame header, after other segments.
+    let jpeg =
+        [&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8][..], &[0, 50, 0, 200], &[1, 1, 0x11, 0]].concat();
+    assert_eq!(logo_size(&jpeg), Some((200, 50)));
+    assert_eq!(logo_size(&jpeg[..12]), None);
+    // Fill bytes (FF) before a marker are skipped, as a decoder skips them.
+    let filled = [
+        &[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xFF, 0xFF, 0xC0, 0, 11, 8][..],
+        &[0, 50, 0, 200],
+        &[1, 1, 0x11, 0],
+    ]
+    .concat();
+    assert_eq!(logo_size(&filled), Some((200, 50)));
+    // A frame header after the scan, after a marker without a length, or a length under 2: not believed.
+    let tiny_sof = [0xFF, 0xC0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0];
+    let after_scan = [&[0xFF, 0xD8, 0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 0x3F, 0][..], &tiny_sof].concat();
+    assert_eq!(logo_size(&after_scan), None);
+    assert_eq!(logo_size(&[&[0xFF, 0xD8, 0xFF, 0xD0][..], &tiny_sof].concat()), None);
+    assert_eq!(logo_size(&[&[0xFF, 0xD8, 0xFF, 0xE0, 0, 1][..], &tiny_sof].concat()), None);
+    let gif = [&b"GIF89a"[..], &[64, 0, 32, 0, 0, 0, 0]].concat();
+    assert_eq!(logo_size(&gif), Some((64, 32)));
+    // BMP: a bottom-up and a top-down (negative height) BITMAPINFOHEADER, and the old 12-byte header.
+    let bmp =
+        |w: i32, h: i32| [&b"BM"[..], &[0; 12], &40u32.to_le_bytes(), &w.to_le_bytes(), &h.to_le_bytes()].concat();
+    assert_eq!(logo_size(&bmp(30, 20)), Some((30, 20)));
+    assert_eq!(logo_size(&bmp(30, -20)), Some((30, 20)));
+    assert_eq!(logo_size(&bmp(-30, 20)), None);
+    let core = [&b"BM"[..], &[0; 12], &12u32.to_le_bytes(), &30u16.to_le_bytes(), &20u16.to_le_bytes()].concat();
+    assert_eq!(logo_size(&core), Some((30, 20)));
+    for other in
+        [&b"II*\0\x08\0\0\0"[..], b"MM\0*\0\0\0\x08", b"\x01\0\0\0\x6c\0\0\0 EMF", b"\0\0\x01\0\x01\0", b"<svg/>", b""]
+    {
+        assert_eq!(logo_size(other), None, "{other:?}");
+    }
+    assert!(sane_size(16384, 1024) && sane_size(4096, 4096) && sane_size(1, 1));
+    assert!(!sane_size(16385, 1) && !sane_size(4097, 4096) && !sane_size(0, 1) && !sane_size(1, 0));
 }
