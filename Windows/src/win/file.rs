@@ -1,12 +1,12 @@
 //! Files: open and save without data loss (the encoding and line ends kept, writes atomic, changes on disk noticed),
 //! recovery of unsaved text after a crash or shutdown, the app's folders, its settings and the .md association.
 
-use super::app::{app, editor_text, markdown, set_editor_text, update_title};
+use super::app::{app, editor_text, markdown, markdown_of, set_editor_text, update_title};
 use super::sys::*;
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use writer::json::{obj, s, Json};
-use writer::text::{decode, encode, lines, Encoding, Format, Problem};
+use writer::text::{decode, encode, fingerprint, not_utf8, Format, Problem};
 
 /// Larger files are not opened: RichEdit would hold them, but no one writes Markdown this long.
 const MAX_FILE: i64 = 64 << 20;
@@ -63,11 +63,20 @@ pub fn read(path: &str) -> Result<Vec<u8>, u32> {
 }
 
 /// Writes a new file beside the old one, flushes it to disk, then puts it in the old one's place (keeping that
-/// one's attributes and permissions): a failure at any point leaves the old file as it was.
+/// one's attributes and permissions): a failure at any point leaves the old file as it was, or, where ReplaceFileW
+/// failed after taking it away (ERROR_UNABLE_TO_MOVE_REPLACEMENT), the new one beside it.
 pub fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), u32> {
-    let temp = format!("{path}.{}.tmp", unsafe { GetCurrentProcessId() });
-    let (target, temp_w) = (wide(path), wide(&temp));
-    let h = unsafe { CreateFileW(temp_w.as_ptr(), GENERIC_WRITE, 0, null_mut(), 2, 0x80, null_mut()) };
+    // A file of its own (CREATE_NEW, else the next name): one someone left under the name in a shared folder would
+    // stay theirs.
+    let (target, pid, mut n) = (wide(path), unsafe { GetCurrentProcessId() }, 0);
+    let (temp_w, h) = loop {
+        let temp_w = wide(&format!("{path}.{pid}-{n}.tmp"));
+        let h = unsafe { CreateFileW(temp_w.as_ptr(), GENERIC_WRITE, 0, null_mut(), 1, 0x80, null_mut()) };
+        n += 1;
+        if h != INVALID || n == 100 || unsafe { GetLastError() } != 80 {
+            break (temp_w, h); // 80: ERROR_FILE_EXISTS
+        }
+    };
     if h == INVALID {
         return Err(unsafe { GetLastError() });
     }
@@ -84,7 +93,9 @@ pub fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), u32> {
         return Ok(());
     }
     let error = if wrote { unsafe { GetLastError() } } else { error };
-    unsafe { DeleteFileW(temp_w.as_ptr()) };
+    if !wrote || stamp(path).is_some() {
+        unsafe { DeleteFileW(temp_w.as_ptr()) };
+    }
     Err(error)
 }
 
@@ -101,6 +112,63 @@ pub fn title() -> String {
     let name = path.rsplit(['\\', '/']).next().unwrap_or("");
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     String::from(if stem.is_empty() { "Untitled" } else { stem })
+}
+
+// Every window is a process of its own and names its file in a window property, so a file that is open already
+// is brought forward instead of being opened twice, as on macOS.
+
+const OPEN_FILE: &str = "SlyyWriterFile";
+
+/// The file's full path in capitals (as NTFS compares names), as a fingerprint; 0 for no file.
+fn file_key(path: &str) -> usize {
+    let path = wide(path);
+    let n = unsafe { GetFullPathNameW(path.as_ptr(), 0, null_mut(), null_mut()) };
+    let mut full = alloc::vec![0u16; n as usize];
+    let n = unsafe { GetFullPathNameW(path.as_ptr(), n, full.as_mut_ptr(), null_mut()) };
+    full.truncate(n as usize);
+    if full.is_empty() {
+        return 0;
+    }
+    unsafe { CharUpperBuffW(full.as_mut_ptr(), n) };
+    (fingerprint(&full) as usize).max(1)
+}
+
+/// The window's file, and the property other windows look for.
+fn set_path(path: &str) {
+    let a = app();
+    *a.path.borrow_mut() = path.into();
+    unsafe { SetPropW(a.window.get(), wide(OPEN_FILE).as_ptr(), file_key(path) as H) };
+}
+
+/// Brings forward the window that has `path` open; false when none has.
+fn bring_forward(path: &str) -> bool {
+    let (key, class, name) = (file_key(path), wide("SlyyWriter"), wide(OPEN_FILE));
+    if key == 0 {
+        return false;
+    }
+    let mut w = null_mut();
+    loop {
+        w = unsafe { FindWindowExW(null_mut(), w, class.as_ptr(), null()) };
+        if w.is_null() {
+            return false;
+        }
+        if unsafe { GetPropW(w, name.as_ptr()) } as usize == key {
+            break;
+        }
+    }
+    unsafe {
+        if IsIconic(w) != 0 {
+            ShowWindow(w, 9); // SW_RESTORE
+        }
+        SetForegroundWindow(w);
+    }
+    true
+}
+
+/// Before a start: the file on the command line is open in another window, which comes forward instead.
+pub fn open_elsewhere() -> bool {
+    let args = arguments();
+    args.get(1).is_some_and(|path| path != "--recover" && bring_forward(path))
 }
 
 /// After a start: the file given on the command line, or recovered text.
@@ -156,7 +224,7 @@ pub fn confirm_discard() -> bool {
 pub fn new_document() {
     if confirm_discard() {
         let a = app();
-        a.path.borrow_mut().clear();
+        set_path("");
         a.format.set(Format::default());
         a.stamp.set(None);
         set_editor_text("");
@@ -170,9 +238,12 @@ pub fn open() {
     }
 }
 
-/// A chosen or dropped file: here if this window is blank, else in a new one. Opening never closes a document,
-/// as on macOS.
+/// A chosen or dropped file: its window brought forward when one has it open, else here if this window is blank,
+/// else in a new one. Opening never closes a document, as on macOS.
 pub fn show(path: &str) {
+    if bring_forward(path) {
+        return;
+    }
     if is_blank() {
         open_path(path);
     } else {
@@ -187,20 +258,23 @@ pub fn open_path(path: &str) {
         Ok(b) => b,
         Err(e) => return problem(&format!("{path} could not be opened.\n\n{}", error_text(e))),
     };
+    let ansi = |b: &[u8]| {
+        let n = unsafe { MultiByteToWideChar(0, 0, b.as_ptr(), b.len() as i32, null_mut(), 0) };
+        let mut w = alloc::vec![0u16; n.max(0) as usize];
+        unsafe { MultiByteToWideChar(0, 0, b.as_ptr(), b.len() as i32, w.as_mut_ptr(), n) };
+        String::from_utf16_lossy(&w)
+    };
     let (text, format) = match decode(&bytes) {
         Ok(found) => found,
         Err(Problem::NotUtf8) => {
-            let n = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, null_mut(), 0) };
-            let mut w = alloc::vec![0u16; n.max(0) as usize];
-            unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, w.as_mut_ptr(), n) };
-            let (text, crlf) = lines(&String::from_utf16_lossy(&w));
-            let note = "This file is not UTF-8. It was read in the Windows code page and will be saved as UTF-8.";
+            let note = "Parts of this file are not UTF-8: they were read in the Windows code page. The file will be \
+                        saved as UTF-8.";
             ask(a.window.get(), note, MB_OK | MB_ICONINFO);
-            (text, Format { encoding: Encoding::Utf8, crlf })
+            not_utf8(&bytes, ansi)
         }
         Err(Problem::NotText) => return problem(&format!("{path} is not a text file.")),
     };
-    *a.path.borrow_mut() = path.into();
+    set_path(path);
     a.format.set(format);
     a.stamp.set(stamp(path));
     set_editor_text(&text);
@@ -237,7 +311,7 @@ fn write_document(path: &str) -> bool {
         problem(&format!("{path} could not be saved. Your text is still here.\n\n{}", error_text(e)));
         return false;
     }
-    *a.path.borrow_mut() = path.into();
+    set_path(path);
     a.stamp.set(stamp(path));
     mark_saved();
     true
@@ -245,9 +319,20 @@ fn write_document(path: &str) -> bool {
 
 fn mark_saved() {
     app().dirty.set(false);
+    app().saved.set(fingerprint(&editor_text()));
     TOUCHED.store(false, Ordering::Relaxed);
     let _ = remove(&recovery_file(&own_id()));
     update_title();
+}
+
+/// After a pause in typing: back at the saved text, as after undoing every change, nothing is unsaved.
+pub fn compare_saved() {
+    let a = app();
+    let changed = fingerprint(&editor_text()) != a.saved.get();
+    if changed != a.dirty.get() {
+        a.dirty.set(changed);
+        update_title();
+    }
 }
 
 fn remove(path: &str) -> bool {
@@ -316,11 +401,17 @@ pub fn touched() {
     TOUCHED.store(true, Ordering::Relaxed);
 }
 
+/// A recovery copy: the file, its time and size when the text was read or saved (for Save's check), the text.
+fn record(path: &str, text: &str) -> Vec<u8> {
+    let was = app().stamp.get().map_or(Json::Null, |t| Json::Arr(t.iter().map(|&n| Json::Num(n as f64)).collect()));
+    obj([("path", s(path)), ("stamp", was), ("text", s(text))]).to_line().into_bytes()
+}
+
 /// The recovery copy, when the text changed since the last one.
 pub fn keep() {
     if TOUCHED.swap(false, Ordering::Relaxed) && app().dirty.get() {
-        let record = obj([("path", s(&app().path.borrow())), ("text", s(&markdown()))]);
-        let _ = write_atomic(&recovery_file(&own_id()), record.to_line().as_bytes());
+        let record = record(&app().path.borrow(), &markdown());
+        let _ = write_atomic(&recovery_file(&own_id()), &record);
     }
 }
 
@@ -331,8 +422,10 @@ pub fn emergency() {
     if editor.is_null() || ONCE.swap(true, Ordering::Relaxed) || !TOUCHED.load(Ordering::Relaxed) {
         return;
     }
-    let text = String::from_utf16_lossy(&editor_text()).replace('\r', "\n");
-    let _ = write_atomic(&recovery_file(&own_id()), obj([("path", s("")), ("text", s(&text))]).to_line().as_bytes());
+    let text = markdown();
+    // The file, unless the panic came while it was being changed.
+    let path = app().path.try_borrow().map(|p| p.clone()).unwrap_or_default();
+    let _ = write_atomic(&recovery_file(&own_id()), &record(&path, &text));
 }
 
 /// The window closes: no recovery copy is needed any more (the user saved or chose not to).
@@ -364,14 +457,13 @@ pub fn offer_recovery(window: H) {
     }
     unsafe { FindClose(h) };
     for file in orphans {
-        let Some((path, _)) = recovered(&file) else { continue };
-        let name = if path.is_empty() { String::from("an untitled document") } else { path };
+        let Some((path, _, _)) = recovered(&file) else { continue };
+        let name = if path.is_empty() { "an untitled document" } else { &path };
         let question = format!(
             "Slyy Writer found unsaved text from {name}. Open it?\n\nNo discards it, Cancel keeps it for later."
         );
         match ask(window, &question, MB_YESNOCANCEL | MB_ICONWARNING) {
-            // Into this window while it holds nothing, else into a new one.
-            IDYES if is_blank() => recover(&file),
+            IDYES if takes_back(&path) => recover(&file),
             IDYES => spawn(&format!("--recover \"{file}\"")),
             IDNO => {
                 remove(&file);
@@ -386,21 +478,37 @@ fn is_blank() -> bool {
     a.path.borrow().is_empty() && !a.dirty.get() && editor_text().is_empty()
 }
 
-fn recovered(file: &str) -> Option<(String, String)> {
+/// Whether text recovered for `path` comes back into this window, not a new one: the window holds nothing, or it
+/// has that file open without changes (as when the file is opened again after a crash).
+fn takes_back(path: &str) -> bool {
+    let a = app();
+    let own = a.path.borrow();
+    !a.dirty.get() && if own.is_empty() { editor_text().is_empty() } else { file_key(&own) == file_key(path) }
+}
+
+/// A recovery copy's file, the time and size the text was based on, and the text.
+fn recovered(file: &str) -> Option<(String, Option<[u32; 3]>, String)> {
     let v = Json::parse(&String::from_utf8_lossy(&read(file).ok()?))?;
-    Some((v.get("path")?.str()?.into(), v.get("text")?.str()?.into()))
+    let n = |i: usize| Some(v.get("stamp")?.arr().get(i)?.num()? as u32);
+    let was = n(0).zip(n(1)).zip(n(2)).map(|((a, b), c)| [a, b, c]);
+    Some((v.get("path")?.str()?.into(), was, v.get("text")?.str()?.into()))
 }
 
 /// Opens recovered text as unsaved changes to its file (or as untitled text), then takes the copy over.
 fn recover(file: &str) {
-    let Some((path, text)) = recovered(file) else { return };
+    let Some((path, was, text)) = recovered(file) else { return };
     let a = app();
-    if !path.is_empty() {
-        *a.path.borrow_mut() = path.clone();
+    // Unless this window has the file open already, as it was saved.
+    if !path.is_empty() && file_key(&path) != file_key(&a.path.borrow()) {
+        set_path(&path);
         if let Ok((_, format)) = read(&path).map_err(|_| ()).and_then(|b| decode(&b).map_err(|_| ())) {
             a.format.set(format);
         }
-        a.stamp.set(stamp(&path));
+        a.saved.set(0); // unknown: the file's text was never in this editor
+    }
+    if !path.is_empty() {
+        // The file as the text knew it: Save asks before replacing what another program changed since.
+        a.stamp.set(was);
     }
     set_editor_text(&text);
     a.dirty.set(true);
@@ -465,5 +573,5 @@ pub fn associate() -> bool {
 /// The document as Haven's revision replaces part of it: `text` for UTF-16 offsets `range` of the editor.
 pub fn editor_slice(from: usize, to: usize) -> String {
     let text = editor_text();
-    String::from_utf16_lossy(&text[from.min(text.len())..to.min(text.len())]).replace('\r', "\n")
+    markdown_of(&text[from.min(text.len())..to.min(text.len())])
 }

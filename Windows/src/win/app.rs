@@ -58,6 +58,8 @@ pub struct App {
     pub format: Cell<writer::text::Format>,
     pub stamp: Cell<Option<[u32; 3]>>,
     pub dirty: Cell<bool>,
+    /// The text as last read or saved, as a fingerprint: undoing back to it leaves no unsaved changes.
+    pub saved: Cell<u64>,
     /// Changes the app makes itself (loading, colouring) are not edits.
     pub quiet: Cell<bool>,
     pub store: RefCell<BrandStore>,
@@ -110,6 +112,7 @@ pub fn run() -> u32 {
         format: Cell::new(Default::default()),
         stamp: Cell::new(None),
         dirty: Cell::new(false),
+        saved: Cell::new(writer::text::fingerprint(&[])),
         quiet: Cell::new(false),
         store: RefCell::new(BrandStore::default()),
         store_stamp: Cell::new(None),
@@ -119,6 +122,9 @@ pub fn run() -> u32 {
         tom: Cell::new(null_mut()),
         laid_out: Cell::new(0),
     };
+    if file::open_elsewhere() {
+        return 0;
+    }
     unsafe {
         *APP.0.get() = Some(a);
         OleInitialize(null_mut());
@@ -504,8 +510,12 @@ pub fn editor_text() -> Vec<u16> {
 
 /// The document's Markdown, lines ending in \n.
 pub fn markdown() -> String {
-    let text = editor_text();
-    String::from_utf16_lossy(&text).replace('\r', "\n")
+    markdown_of(&editor_text())
+}
+
+/// The editor's text as Markdown: paragraph ends and line breaks (U+000B, from Shift+Enter) as \n.
+pub fn markdown_of(units: &[u16]) -> String {
+    String::from_utf16_lossy(units).replace(['\r', '\u{b}'], "\n")
 }
 
 /// Replaces the editor's text, as plain text (a file starting with "{\rtf" stays text), without undo.
@@ -796,6 +806,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_TIMER if wp == RENDER_TIMER => {
             KillTimer(w, RENDER_TIMER);
+            file::compare_saved();
             recolour();
             page::render();
         }
@@ -912,12 +923,18 @@ unsafe extern "system" fn context_menu(_: H, kind: u16, _: H, _: *mut Range, _: 
 }
 
 /// A file dropped on the editor is refused, so nothing is inserted and the window gets WM_DROPFILES, as for a drop
-/// anywhere else on it. Everything else, and a file still being dragged over, is accepted as before.
-unsafe extern "system" fn query_accept_data(_: H, data: H, _: *mut u16, reco: u32, really: i32, _: H) -> i32 {
+/// anywhere else on it; a file still being dragged over is accepted. Anything else comes in as plain text, as a
+/// paste does (and as on macOS): not fonts, sizes or line breaks of rich text.
+unsafe extern "system" fn query_accept_data(_: H, data: H, cf: *mut u16, reco: u32, really: i32, _: H) -> i32 {
     const RECO_DROP: u32 = 1;
     let mut format = FormatEtc { format: CF_HDROP, device: null_mut(), aspect: 1, index: -1, medium: 1 };
     let query_get_data = com::<unsafe extern "system" fn(H, *mut FormatEtc) -> i32>(data, 5);
-    if reco == RECO_DROP && really != 0 && query_get_data(data, &mut format) == 0 {
+    if query_get_data(data, &mut format) != 0 {
+        if !cf.is_null() {
+            *cf = CF_UNICODETEXT as u16;
+        }
+        0
+    } else if reco == RECO_DROP && really != 0 {
         E_FAIL
     } else {
         0

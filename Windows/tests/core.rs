@@ -3,7 +3,7 @@
 use writer::haven::{self, Event};
 use writer::json::{obj, s, Json};
 use writer::rtf::{self, Look, Picture};
-use writer::text::{decode, encode, Encoding, Format, Problem};
+use writer::text::{self, decode, encode, fingerprint, Encoding, Format, Problem};
 
 #[test]
 fn files_keep_their_encoding_and_line_ends() {
@@ -33,6 +33,15 @@ fn line_ends_are_normalised() {
 }
 
 #[test]
+fn fingerprints() {
+    assert_eq!(fingerprint(&[]), 0xcbf29ce484222325, "FNV-1a's offset basis");
+    assert_eq!(fingerprint(&[0x61]), 0x089be207b544f1e4);
+    let text: Vec<u16> = "Hello\r".encode_utf16().collect();
+    assert_eq!(fingerprint(&text), 0x1d41362863be4bca);
+    assert_ne!(fingerprint(&[0x61, 0x62]), fingerprint(&[0x62, 0x61]));
+}
+
+#[test]
 fn what_is_not_text_is_refused() {
     assert_eq!(decode(b"PK\x03\x04\0\0"), Err(Problem::NotText), "NUL bytes without a UTF-16 mark");
     assert_eq!(decode(b"\xFF\xFEa\0b"), Err(Problem::NotText), "odd UTF-16 length");
@@ -40,6 +49,27 @@ fn what_is_not_text_is_refused() {
     assert_eq!(decode(b"\xFF\xFEa\0\0\0"), Err(Problem::NotText), "NUL character");
     assert_eq!(decode(b"Gr\xFC\xDFe"), Err(Problem::NotUtf8), "Windows-1252 is left to the app");
     assert_eq!(decode(b"\xEF\xBB\xBFGr\xFC"), Err(Problem::NotUtf8));
+}
+
+/// A file that is not all UTF-8: what is UTF-8 stays so (RichEdit turns U+FFFD into a space, so a bad byte is
+/// read in the code page, here Latin-1), and a file in a code page is read in it as a whole.
+#[test]
+fn files_not_all_utf8() {
+    let latin1 = |b: &[u8]| b.iter().map(|&c| c as char).collect::<String>();
+    let read = |b: &[u8]| text::not_utf8(b, latin1);
+    let format = |encoding, crlf| Format { encoding, crlf };
+    let bom = read(b"\xEF\xBB\xBF# Caf\xC3\xA9\r\n\xFF na\xC3\xAFve\r\n");
+    assert_eq!(bom, ("# Caf\u{E9}\n\u{FF} na\u{EF}ve\n".into(), format(Encoding::Utf8Bom, true)), "the BOM is no text");
+    assert_eq!(read(b"\xEF\xBB\xBFGr\xFC\xDFe"), ("Gr\u{FC}\u{DF}e".into(), format(Encoding::Utf8Bom, false)));
+    let mostly = read(b"Caf\xC3\xA9, cr\xC3\xA8me\n\xE9 end\n");
+    assert_eq!(mostly, ("Caf\u{E9}, cr\u{E8}me\n\u{E9} end\n".into(), format(Encoding::Utf8, false)));
+    assert_eq!(read(b"\xC3\xA9 \xE9").0, "\u{E9} \u{E9}", "as many valid as invalid: UTF-8");
+    let ansi = read(b"Caf\xE9 \xC3\xA9 cr\xE8me\r\n");
+    assert_eq!(
+        ansi,
+        ("Caf\u{E9} \u{C3}\u{A9} cr\u{E8}me\n".into(), format(Encoding::Utf8, true)),
+        "all in the code page"
+    );
 }
 
 #[test]
