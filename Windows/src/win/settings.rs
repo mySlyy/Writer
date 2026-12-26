@@ -85,6 +85,26 @@ fn scroll(w: H, to: i32) {
     // children, redraw
 }
 
+/// After a key in `w`: when it is this window and the form scrolls, the focused control is scrolled into view.
+pub fn reveal(w: H) {
+    let focus = unsafe { GetFocus() };
+    if w != WINDOW.load(Ordering::Relaxed) || focus.is_null() {
+        return;
+    }
+    let (mut client, mut f, mut origin) = (Rect::default(), Rect::default(), [0, 0]);
+    unsafe {
+        GetClientRect(w, &mut client);
+        GetWindowRect(focus, &mut f);
+        ScreenToClient(w, &mut origin);
+    }
+    let (top, bottom, now) = (f.top + origin[1], f.bottom + origin[1], SCROLLED.load(Ordering::Relaxed));
+    if top < 0 {
+        scroll(w, now + top - scale(8));
+    } else if bottom > client.bottom {
+        scroll(w, now + bottom - client.bottom + scale(8));
+    }
+}
+
 fn item(id: u16) -> H {
     unsafe { GetDlgItem(WINDOW.load(Ordering::Relaxed), id as i32) }
 }
@@ -152,6 +172,8 @@ fn create(w: H) {
     add(w, "STATIC", "Footer", 0, 0, (222, 432, 116, 20));
     for (n, align) in [0, ES_CENTER, ES_RIGHT].iter().enumerate() {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
+        // A label of no size names each box for screen readers, as on macOS.
+        add(w, "STATIC", ["Footer, left", "Footer, middle", "Footer, right"][n], 0, 0, (340, 428, 0, 0));
         add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 122, 428, 116, 84));
     }
     add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 360, 20));

@@ -188,7 +188,10 @@ fn message_loop() -> u32 {
             if unsafe { TranslateAcceleratorW(root, table, &msg) } != 0 {
                 continue;
             }
-        } else if !root.is_null() && unsafe { IsDialogMessageW(root, &msg) } != 0 {
+        } else if !root.is_null() && (tab_out(root, &msg) || unsafe { IsDialogMessageW(root, &msg) } != 0) {
+            if msg.message == WM_KEYDOWN {
+                settings::reveal(root);
+            }
             continue;
         }
         unsafe {
@@ -197,6 +200,20 @@ fn message_loop() -> u32 {
         }
     }
     msg.wp as u32
+}
+
+/// A multi-line box asks for every key, so IsDialogMessage leaves Tab to it and focus stays there. Tab and Shift+Tab
+/// move on from it as from any other control, as on macOS; Return and Ctrl+Tab stay with the box.
+fn tab_out(root: H, msg: &Msg) -> bool {
+    const DLGC_WANTALLKEYS: isize = 4;
+    let tab = msg.message == WM_KEYDOWN && msg.wp == 9 && unsafe { GetKeyState(0x11) } >= 0; // VK_TAB, VK_CONTROL
+    if !tab || send(msg.hwnd, WM_GETDLGCODE, msg.wp, msg as *const Msg as isize) & DLGC_WANTALLKEYS == 0 {
+        return false;
+    }
+    let next = unsafe { GetNextDlgTabItem(root, msg.hwnd, (GetKeyState(0x10) < 0) as i32) }; // VK_SHIFT
+    unsafe { SetFocus(next) };
+    send(next, EM_SETSEL, 0, -1);
+    true
 }
 
 /// Registers a window class with the app's icon (the system copies the name).
@@ -303,6 +320,7 @@ fn create(window: H) {
     a.preview.set(preview);
     send(editor, EM_EXLIMITTEXT, 0, 0x7FFF_FFFE);
     send(editor, EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
+    send(editor, EM_SETOLECALLBACK, 0, &EDITOR_CALLBACK as *const &OleCallback as isize);
     // Tables and maths from pasted or dropped rich text stay out of the Markdown.
     send(editor, EM_SETEDITSTYLEEX, 0x44, 0x44);
     send(editor, EM_SETTYPOGRAPHYOPTIONS, 1, 1);
@@ -820,4 +838,88 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         _ => return DefWindowProcW(w, m, wp, lp),
     }
     0
+}
+
+/// The editor's IRichEditOleCallback, an object that lives as long as the program. Without it the editor takes a
+/// dropped file and inserts nothing, so the file never reaches WM_DROPFILES.
+#[repr(C)]
+struct OleCallback {
+    query_interface: unsafe extern "system" fn(H, *const Guid, *mut H) -> i32,
+    add_ref: unsafe extern "system" fn(H) -> u32,
+    release: unsafe extern "system" fn(H) -> u32,
+    get_new_storage: unsafe extern "system" fn(H, *mut H) -> i32,
+    get_in_place_context: unsafe extern "system" fn(H, *mut H, *mut H, H) -> i32,
+    show_container_ui: unsafe extern "system" fn(H, i32) -> i32,
+    query_insert_object: unsafe extern "system" fn(H, *mut Guid, H, i32) -> i32,
+    delete_object: unsafe extern "system" fn(H, H) -> i32,
+    query_accept_data: unsafe extern "system" fn(H, H, *mut u16, u32, i32, H) -> i32,
+    context_sensitive_help: unsafe extern "system" fn(H, i32) -> i32,
+    get_clipboard_data: unsafe extern "system" fn(H, *mut Range, u32, *mut H) -> i32,
+    get_drag_drop_effect: unsafe extern "system" fn(H, i32, u32, *mut u32) -> i32,
+    get_context_menu: unsafe extern "system" fn(H, u16, H, *mut Range, *mut H) -> i32,
+}
+
+static OLE_CALLBACK: OleCallback = OleCallback {
+    query_interface,
+    add_ref: one,
+    release: one,
+    get_new_storage: not_implemented,
+    get_in_place_context: not_implemented3,
+    show_container_ui: not_implemented,
+    query_insert_object: not_implemented3,
+    delete_object: not_implemented,
+    query_accept_data,
+    context_sensitive_help: not_implemented,
+    get_clipboard_data: not_implemented3,
+    get_drag_drop_effect: not_implemented3,
+    get_context_menu: context_menu,
+};
+
+/// The object itself: a pointer to its methods.
+static EDITOR_CALLBACK: &OleCallback = &OLE_CALLBACK;
+
+unsafe extern "system" fn query_interface(this: H, iid: *const Guid, out: *mut H) -> i32 {
+    // IUnknown {00000000-0000-0000-C000-000000000046} or IRichEditOleCallback {00020D03-0000-0000-C000-000000000046}
+    let known = matches!(*iid, Guid(0 | 0x20D03, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]));
+    *out = if known { this } else { null_mut() };
+    if known {
+        0
+    } else {
+        E_NOINTERFACE
+    }
+}
+
+unsafe extern "system" fn one(_: H) -> u32 {
+    1
+}
+
+unsafe extern "system" fn not_implemented<A>(_: H, _: A) -> i32 {
+    E_NOTIMPL
+}
+
+unsafe extern "system" fn not_implemented3<A, B, C>(_: H, _: A, _: B, _: C) -> i32 {
+    E_NOTIMPL
+}
+
+/// A right-click asks this rather than sending the window WM_CONTEXTMENU, so send it: the editor keeps its menu. The
+/// menu opens where the mouse or touch was, and from the keyboard (-1) by the editor, as before.
+unsafe extern "system" fn context_menu(_: H, kind: u16, _: H, _: *mut Range, _: *mut H) -> i32 {
+    const GCM_TOUCHMENU_OR_MOUSEMENU: u16 = 0x4000 | 0x2000;
+    let a = app();
+    let at = if kind & GCM_TOUCHMENU_OR_MOUSEMENU != 0 { GetMessagePos() as isize } else { -1 };
+    send(a.window.get(), WM_CONTEXTMENU, a.editor.get() as usize, at);
+    E_NOTIMPL
+}
+
+/// A file dropped on the editor is refused, so nothing is inserted and the window gets WM_DROPFILES, as for a drop
+/// anywhere else on it. Everything else, and a file still being dragged over, is accepted as before.
+unsafe extern "system" fn query_accept_data(_: H, data: H, _: *mut u16, reco: u32, really: i32, _: H) -> i32 {
+    const RECO_DROP: u32 = 1;
+    let mut format = FormatEtc { format: CF_HDROP, device: null_mut(), aspect: 1, index: -1, medium: 1 };
+    let query_get_data = com::<unsafe extern "system" fn(H, *mut FormatEtc) -> i32>(data, 5);
+    if reco == RECO_DROP && really != 0 && query_get_data(data, &mut format) == 0 {
+        E_FAIL
+    } else {
+        0
+    }
 }
