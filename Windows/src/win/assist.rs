@@ -43,6 +43,8 @@ struct Job {
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 static JOB: AtomicPtr<Job> = AtomicPtr::new(null_mut());
+/// Whether the status line says something went wrong, which shows it in red.
+static PROBLEM: AtomicBool = AtomicBool::new(false);
 
 /// The open window's job. The UI thread only, one borrow at a time: nothing called while one is in use asks for
 /// it again, and DestroyWindow, which frees it, is always the last use.
@@ -86,6 +88,7 @@ fn item(id: u16) -> H {
 
 fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
+    PROBLEM.store(false, Ordering::Relaxed);
     let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, 0);
     let add = |class: &str, text: &str, style: u32, id: u16| {
         control(w, class, text, style, id, (0, 0, 0, 0), font);
@@ -130,6 +133,12 @@ fn layout(w: H) {
 }
 
 fn show_status(text: &str) {
+    PROBLEM.store(false, Ordering::Relaxed);
+    announce(item(STATUS), text);
+}
+
+fn show_problem(text: &str) {
+    PROBLEM.store(true, Ordering::Relaxed);
     announce(item(STATUS), text);
 }
 
@@ -144,10 +153,10 @@ fn start() {
     }
     // Haven gets the text as it is now, never what was deleted after this window opened.
     if file::editor_slice(j.range.min as usize, j.range.max as usize) != j.original {
-        return show_status("The document changed since this window opened. Close it and choose Revise again.");
+        return show_problem("The document changed since this window opened. Close it and choose Revise again.");
     }
     if j.original.len() > haven::MAX_DOCUMENT {
-        return show_status("This text is too long to revise in one go. Select a part of it.");
+        return show_problem("This text is too long to revise in one go. Select a part of it.");
     }
     (j.busy, j.answer) = (true, String::new());
     j.stop.store(false, Ordering::Relaxed);
@@ -187,17 +196,21 @@ fn update(u: Update) {
         Update::Done(finish) => {
             j.busy = false;
             let usable = matches!(finish.as_deref(), Some("stop" | "length")) && !j.answer.trim().is_empty();
-            show_status(match finish.as_deref() {
-                Some("stop") if usable => "Done. Replace puts the revision into the document; Undo takes it back.",
-                Some("length") => "The answer reached its length limit and may be cut off. Check it before Replace.",
-                Some("cancelled") => "Stopped. The document is unchanged.",
-                _ => "Haven sent no revision. The document is unchanged.",
-            });
+            match finish.as_deref() {
+                Some("stop") if usable => {
+                    show_status("Done. Replace puts the revision into the document; Undo takes it back.")
+                }
+                Some("length") => {
+                    show_problem("The answer reached its length limit and may be cut off. Check it before Replace.")
+                }
+                Some("cancelled") => show_status("Stopped. The document is unchanged."),
+                _ => show_problem("Haven sent no revision. The document is unchanged."),
+            }
             finished(usable);
         }
         Update::Failed(e) => {
             j.busy = false;
-            show_status(&format!("{e} The document is unchanged."));
+            show_problem(&format!("{e} The document is unchanged."));
             finished(false);
         }
     }
@@ -219,7 +232,7 @@ fn finished(usable: bool) {
 fn replace() {
     let Some(j) = job() else { return };
     if file::editor_slice(j.range.min as usize, j.range.max as usize) != j.original {
-        return show_status("The document changed since you asked. Revise again.");
+        return show_problem("The document changed since you asked. Revise again.");
     }
     let revised = haven::revised(&j.answer, &j.original);
     let ed = app().editor.get();
@@ -253,7 +266,9 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
             (*info)[6] = scale(440);
             (*info)[7] = scale(320);
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            return label_colours(wp as H, lp as H == item(STATUS) && PROBLEM.load(Ordering::Relaxed))
+        }
         WM_UPDATE => update(*Box::from_raw(lp as *mut Update)),
         WM_DESTROY => {
             live_region(item(STATUS), false);

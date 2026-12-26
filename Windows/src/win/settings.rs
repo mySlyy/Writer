@@ -5,7 +5,7 @@ use super::app::{self, app, scale};
 use super::{assist, file, net, sys::*};
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
-use writer::brand::{new_id, rgb, Brand};
+use writer::brand::{new_id, rgb, Brand, BrandStore};
 
 const ASSOCIATE: u16 = 100;
 const HAVEN: u16 = 101;
@@ -28,9 +28,11 @@ const WM_STATUS: u32 = WM_APP + 3;
 type Colours = Result<[String; 3], String>;
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
-/// How far the form is scrolled, in pixels: only when the screen is shorter than the form (1080p at 150%).
-static SCROLLED: AtomicI32 = AtomicI32::new(0);
-const HEIGHT: i32 = 650;
+/// How far the form is scrolled across and down, in pixels: only when the screen is too small for the form (1080p at
+/// 150% is too short, 1366 x 768 at 175% too narrow as well).
+static SCROLLED: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+/// The form's width and height. Its controls stay where they are; the window scrolls over them.
+const SIZE: [i32; 2] = [840, 650];
 
 pub const CLASS: &str = "SlyyWriterSettings";
 
@@ -40,20 +42,24 @@ pub fn show() {
         unsafe { SetForegroundWindow(open) };
         return;
     }
-    let mut r = Rect { left: 0, top: 0, right: scale(720), bottom: scale(HEIGHT) };
+    let mut r = Rect { left: 0, top: 0, right: scale(SIZE[0]), bottom: scale(SIZE[1]) };
     let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
         let (main_window, dpi) = (app().window.get(), GetDpiForWindow(app().window.get()));
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
-        // On the screen beside the main window; when it is too short, as tall as it is, and the form scrolls.
+        // On the screen beside the main window. On a screen too narrow or too short for it, as wide or as tall as the
+        // screen with room for a scroll bar, and the form scrolls.
         let (main, mut screen) = (rect(main_window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
         GetMonitorInfoW(MonitorFromWindow(main_window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
         let work = screen.work;
-        let height = (r.bottom - r.top).min(work.bottom - work.top);
-        if height < r.bottom - r.top {
+        let (fit_x, fit_y) = (work.right - work.left, work.bottom - work.top);
+        if r.right - r.left > fit_x {
+            r.bottom += GetSystemMetricsForDpi(3, dpi); // SM_CYHSCROLL
+        }
+        if r.bottom - r.top > fit_y {
             r.right += GetSystemMetricsForDpi(2, dpi); // SM_CXVSCROLL
         }
-        let width = r.right - r.left;
+        let (width, height) = ((r.right - r.left).min(fit_x), (r.bottom - r.top).min(fit_y));
         let x = (main.left + scale(40)).min(work.right - width).max(work.left);
         let y = (main.top + scale(40)).min(work.bottom - height).max(work.top);
         let w = new_window(0, CLASS, "Settings", style, (x, y, width, height), main_window, null_mut());
@@ -61,12 +67,14 @@ pub fn show() {
     }
 }
 
-/// Scrolls the form to `to` pixels (kept within the bar's range) and its controls with it.
-fn scroll(w: H, to: i32) {
-    let bar = ScrollInfo { size: 28, mask: 4, pos: to, ..Default::default() }; // SIF_POS
-    let now = unsafe { SetScrollInfo(w, 1, &bar, 1) };
-    let before = SCROLLED.swap(now, Ordering::Relaxed);
-    unsafe { ScrollWindowEx(w, 0, before - now, null(), null(), null_mut(), null_mut(), 7) };
+/// Scrolls the form across (`bar` 0, SB_HORZ) or down (1, SB_VERT) to `to` pixels, kept within the bar's range, and
+/// its controls with it.
+fn scroll(w: H, bar: usize, to: i32) {
+    let info = ScrollInfo { size: 28, mask: 4, pos: to, ..Default::default() }; // SIF_POS
+    let now = unsafe { SetScrollInfo(w, bar as i32, &info, 1) };
+    let by = SCROLLED[bar].swap(now, Ordering::Relaxed) - now;
+    let (dx, dy) = if bar == 0 { (by, 0) } else { (0, by) };
+    unsafe { ScrollWindowEx(w, dx, dy, null(), null(), null_mut(), null_mut(), 7) };
     // children, redraw
 }
 
@@ -78,11 +86,15 @@ pub fn reveal(w: H) {
     }
     let (client, f, mut origin) = (rect(w, GetClientRect), rect(focus, GetWindowRect), [0, 0]);
     unsafe { ScreenToClient(w, &mut origin) };
-    let (top, bottom, now) = (f.top + origin[1], f.bottom + origin[1], SCROLLED.load(Ordering::Relaxed));
-    if top < 0 {
-        scroll(w, now + top - scale(8));
-    } else if bottom > client.bottom {
-        scroll(w, now + bottom - client.bottom + scale(8));
+    for bar in 0..2 {
+        let (start, end) = ([f.left, f.top][bar] + origin[bar], [f.right, f.bottom][bar] + origin[bar]);
+        let (edge, now) = ([client.right, client.bottom][bar], SCROLLED[bar].load(Ordering::Relaxed));
+        if start < 0 {
+            scroll(w, bar, now + start - scale(8));
+        } else if end > edge {
+            // A control larger than the window keeps its start in view.
+            scroll(w, bar, now + (end - edge + scale(8)).min(start - scale(8)));
+        }
     }
 }
 
@@ -116,7 +128,7 @@ fn create(w: H) {
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
     add(w, "BUTTON", "O&pen .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
-    add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 540, 20));
+    add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 660, 20));
     // Alt and the underlined letter of a label go to its field (or the list), as in any Windows dialog.
     heading(w, "&Brands", (16, 110, 200, 20));
     add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 428));
@@ -140,14 +152,14 @@ fn create(w: H) {
     };
     for (n, (text, y)) in labels.iter().zip(rows).enumerate() {
         label(text, y);
-        let width = if (2..5).contains(&n) { 100 } else { 360 };
+        let width = if (2..5).contains(&n) { 100 } else { 480 };
         add(w, "EDIT", "", ES_AUTOHSCROLL | tab, FIELDS[n], (340, y, width, 24));
         if (2..5).contains(&n) {
             add(w, "STATIC", "", SS_NOTIFY, SWATCHES[n - 2], (448, y + 2, 20, 20));
         }
         if n == 1 {
             // Next in the Tab order after the website it reads.
-            add(w, "BUTTON", "Refresh Colo&urs from Website", tab, REFRESH, (460, 200, 240, 28));
+            add(w, "BUTTON", "Refresh Colo&urs from Website", tab, REFRESH, (580, 200, 240, 28));
         }
     }
     label("Foote&r", 428);
@@ -155,13 +167,13 @@ fn create(w: H) {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
         // A label of no size names each box for screen readers, as on macOS.
         add(w, "STATIC", ["Footer, left", "Footer, middle", "Footer, right"][n], 0, 0, (340, 428, 0, 0));
-        add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 122, 428, 116, 84));
+        add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 162, 428, 156, 84));
     }
-    add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 360, 20));
-    add(w, "BUTTON", "Ac&tive (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 360, 22));
+    add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 480, 20));
+    add(w, "BUTTON", "Ac&tive (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 480, 22));
     add(w, "BUTTON", "&Delete Brand", tab, DELETE, (340, 572, 120, 28));
-    add(w, "BUTTON", "&Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
-    add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 480, 34));
+    add(w, "BUTTON", "&Save", BS_DEFPUSHBUTTON | tab, SAVE, (700, 572, 120, 28));
+    add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 600, 34));
     for line in [HAVEN, ERROR] {
         app::live_region(item(line), true);
     }
@@ -264,11 +276,16 @@ fn form() -> Option<Brand> {
 
 fn store(brand: Brand) {
     let id = brand.id.clone();
-    // Another window may have saved brands since: only this brand changes in what the file holds now.
+    change_brands(|brands| brands.save(brand), Some(&id));
+}
+
+/// One change to the brands, saved, then the list (`select` selected) and the form again. Another window may have
+/// saved brands since: the change is made to what the file holds now, so only this brand changes.
+fn change_brands(change: impl FnOnce(&mut BrandStore), select: Option<&str>) {
     app::load_brands();
-    app().store.borrow_mut().save(brand);
+    change(&mut app().store.borrow_mut());
     let result = app::save_brands();
-    fill_list(Some(&id));
+    fill_list(select);
     show_form();
     if let Err(e) = result {
         error(&format!("The brands could not be saved: {e}"));
@@ -315,14 +332,7 @@ fn command(id: u16, code: u32) {
         }
         DELETE => {
             if let Some(b) = selected() {
-                app::load_brands(); // as in store(): only this brand goes
-                app().store.borrow_mut().remove(&b.id);
-                let result = app::save_brands();
-                fill_list(None);
-                show_form();
-                if let Err(e) = result {
-                    error(&format!("The brands could not be saved: {e}"));
-                }
+                change_brands(|brands| brands.remove(&b.id), None);
             }
         }
         REFRESH => {
@@ -358,13 +368,19 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
     match m {
         WM_CREATE => {
             create(w);
-            SCROLLED.store(0, Ordering::Relaxed);
-            let page = rect(w, GetClientRect).bottom as u32;
-            let bar = ScrollInfo { size: 28, mask: 3, max: scale(HEIGHT) - 1, page, ..Default::default() };
-            SetScrollInfo(w, 1, &bar, 1); // SB_VERT, SIF_RANGE | SIF_PAGE: shown only when the form is taller
+            // SIF_RANGE | SIF_PAGE: a bar shows only when the form is larger than the window that way. Each is set
+            // twice, as a bar that shows makes the window's inside smaller the other way.
+            for bar in [0, 1, 0, 1] {
+                SCROLLED[bar].store(0, Ordering::Relaxed);
+                let client = rect(w, GetClientRect);
+                let page = [client.right, client.bottom][bar] as u32;
+                let info = ScrollInfo { size: 28, mask: 3, max: scale(SIZE[bar]) - 1, page, ..Default::default() };
+                SetScrollInfo(w, bar as i32, &info, 1);
+            }
         }
-        WM_VSCROLL => {
-            let (now, page) = (SCROLLED.load(Ordering::Relaxed), rect(w, GetClientRect).bottom);
+        WM_HSCROLL | WM_VSCROLL => {
+            let (bar, client) = ((m == WM_VSCROLL) as usize, rect(w, GetClientRect));
+            let (now, page) = (SCROLLED[bar].load(Ordering::Relaxed), [client.right, client.bottom][bar]);
             let to = match wp & 0xFFFF {
                 0 => now - scale(24),
                 1 => now + scale(24),
@@ -375,9 +391,11 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
                 7 => i32::MAX,
                 _ => now,
             };
-            scroll(w, to);
+            scroll(w, bar, to);
         }
-        WM_MOUSEWHEEL => scroll(w, SCROLLED.load(Ordering::Relaxed) - ((wp >> 16) as i16 as i32) * scale(48) / 120),
+        WM_MOUSEWHEEL => {
+            scroll(w, 1, SCROLLED[1].load(Ordering::Relaxed) - ((wp >> 16) as i16 as i32) * scale(48) / 120)
+        }
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_ACTIVATE => {
             if wp & 0xFFFF != 0 {
@@ -389,18 +407,17 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(lp as H) as u16;
-            let dc = wp as H;
-            let brush = label_colours(dc);
+            // A switched-off field keeps Windows' grey; the footer boxes would otherwise take the labels' white.
+            if FIELDS.contains(&id) {
+                return DefWindowProcW(w, m, wp, lp);
+            }
+            let brush = label_colours(wp as H, id == ERROR && text_of(lp as H) != HINT);
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
                 return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
             }
-            // Errors in red, but not in a contrast theme (whose window is not white): its colours are the user's.
-            if id == ERROR && text_of(lp as H) != HINT && GetSysColor(COLOR_WINDOW) == 0xFF_FFFF {
-                SetTextColor(dc, 0x0000C0);
-            }
             return brush;
         }
-        WM_CTLCOLORBTN => return label_colours(wp as H),
+        WM_CTLCOLORBTN => return label_colours(wp as H, false),
         WM_COLOURS => {
             match *alloc::boxed::Box::from_raw(lp as *mut Colours) {
                 Ok(c) => {

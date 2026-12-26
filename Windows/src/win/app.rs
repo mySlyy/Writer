@@ -849,7 +849,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             DragFinish(wp as H);
             file::show(&narrow(&buf));
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H, false),
         WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {
             if file::confirm_discard() {
