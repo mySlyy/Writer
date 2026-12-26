@@ -430,10 +430,10 @@ fn inset(w: H, x: i32, y: i32) {
     send(w, EM_SETRECT, 0, &r as *const Rect as isize);
 }
 
-/// The splitter's left edge, from the editor's width.
+/// The splitter: the gap after the editor, scroll bar included (the editor starts at the window's left edge).
 fn splitter() -> (i32, i32) {
-    let right = rect(app().editor.get(), GetClientRect).right;
-    (right, right + scale(6))
+    let r = rect(app().editor.get(), GetWindowRect);
+    (r.right - r.left, r.right - r.left + scale(6))
 }
 
 fn on_splitter(lp: isize) -> bool {
