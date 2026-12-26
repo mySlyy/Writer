@@ -1,7 +1,7 @@
 //! The page: the preview (RichEdit showing the RTF of the branded page), its pictures and links, the fonts that
 //! ship with the app, and the A4 PDF with the brand's header and footer on every page.
 
-use super::app::{app, brand, dpi, markdown, scale};
+use super::app::{app, brand, dpi, markdown, rich_text, scale};
 use super::file::{self, known, FOLDERID_DOWNLOADS};
 use super::{net, sys::*};
 use alloc::{format, string::String, vec::Vec};
@@ -182,10 +182,9 @@ pub fn export() {
     let fail = |why: &str| {
         ask(a.window.get(), &format!("The PDF could not be made.\n\n{why}"), MB_OK | MB_ICONERROR);
     };
-    let out_w = wide(&out);
-    if unsafe { DeleteFileW(out_w.as_ptr()) } == 0 && file::stamp(&out).is_some() {
-        return fail(&format!("{out} is open in another program. Close it, then export again."));
-    }
+    // Printed beside it first: an earlier export stays until the new one is complete, as on macOS.
+    let temp_path = format!("{out}.{}.tmp", unsafe { GetCurrentProcessId() });
+    let temp = wide(&temp_path);
     // DEVMODEW: dmSize, dmFields (DM_ORIENTATION | DM_PAPERSIZE), portrait, A4.
     let mut mode = [0u8; 220];
     mode[68..70].copy_from_slice(&220u16.to_le_bytes());
@@ -222,10 +221,16 @@ pub fn export() {
     send(body, EM_EXLIMITTEXT, 0, 0x7FFF_FFFE);
     send(body, EM_SETEDITSTYLE, 0x20000, 0x20000);
     set_rtf(body, &page_rtf(brand.as_ref(), width, false));
+    // Lines broken as the printer breaks them, so the control's line numbers are the pages' lines.
+    send(body, EM_SETTARGETDEVICE, dc as usize, width as isize);
     let name = wide(&title);
     let size = core::mem::size_of::<DocInfo>() as i32;
-    let doc = DocInfo { size, name: name.as_ptr(), output: out_w.as_ptr(), datatype: null(), kind: 0 };
+    let doc = DocInfo { size, name: name.as_ptr(), output: temp.as_ptr(), datatype: null(), kind: 0 };
     let twips = |pt: i32, offset: i32, dpi: i32| pt * 20 - offset * 1440 / dpi;
+    // A footer of more lines than the band holds pushes the body's foot up, as far above the footer's rule
+    // (decorate) as with four lines, up to half the page.
+    let footer = brand.clone().unwrap_or_else(Brand::template).footer_parts(1, 1);
+    let foot = BAND.max(44 + 10 * footer.iter().map(Vec::len).max().unwrap_or(0) as i32).min(A4.1 / 2);
     let mut fr = FormatRange {
         dc,
         target: dc,
@@ -233,7 +238,7 @@ pub fn export() {
             left: twips(SIDE, sheet.offset.0, sheet.dpi.0),
             top: twips(BAND, sheet.offset.1, sheet.dpi.1),
             right: twips(A4.0 - SIDE, sheet.offset.0, sheet.dpi.0),
-            bottom: twips(A4.1 - BAND, sheet.offset.1, sheet.dpi.1),
+            bottom: twips(A4.1 - foot, sheet.offset.1, sheet.dpi.1),
         },
         page: Rect { left: 0, top: 0, right: A4.0 * 20, bottom: A4.1 * 20 },
         chrg: Range { min: 0, max: -1 },
@@ -241,24 +246,32 @@ pub fn export() {
     let rc = fr.rc;
     // Characters as ranges count them (paragraph ends once, not as CR LF): GTL_PRECISE | GTL_NUMCHARS.
     let length = send(body, EM_GETTEXTLENGTHEX, [10u32, 1200].as_ptr() as usize, 0) as i32;
+    let story = rich_text(body, 4, length as usize);
     let mut starts = Vec::from([0]);
+    // The first page with a row taller than a page (rows are never split): what does not fit is cut off.
+    let mut cut = None;
     loop {
-        (fr.rc, fr.chrg) = (rc, Range { min: *starts.last().unwrap_or(&0), max: -1 });
-        let next = send(body, EM_FORMATRANGE, 0, &fr as *const FormatRange as isize) as i32;
-        if next <= fr.chrg.min || next >= length {
+        let start = *starts.last().unwrap_or(&0);
+        let top = repeat_header(body, &story, &mut fr, rc, start, false);
+        let fit = lay_out(body, &mut fr, Rect { top, ..rc }, Range { min: start, max: -1 }, false);
+        if cut.is_none() && (fr.rc.bottom > rc.bottom || (fit <= start && fit < length)) {
+            cut = Some(starts.len());
+        }
+        if fit <= start || fit >= length {
             break;
         }
-        starts.push(next);
+        starts.push(page_end(body, &story, start, fit));
     }
     let logo = brand.as_ref().filter(|b| !b.logo_url.is_empty()).and_then(|b| logo_bytes(&b.logo_url));
     let mut ok = unsafe { StartDocW(dc, &doc) } > 0;
-    for (n, start) in starts.iter().enumerate() {
+    for (n, &start) in starts.iter().enumerate() {
         ok = ok && unsafe { StartPage(dc) } > 0;
         if !ok {
             break;
         }
-        (fr.rc, fr.chrg) = (rc, Range { min: *start, max: -1 });
-        send(body, EM_FORMATRANGE, 1, &fr as *const FormatRange as isize);
+        let top = repeat_header(body, &story, &mut fr, rc, start, true);
+        let end = starts.get(n + 1).copied().unwrap_or(-1);
+        lay_out(body, &mut fr, Rect { top, ..rc }, Range { min: start, max: end }, true);
         decorate(&sheet, brand.as_ref(), logo.as_deref(), n + 1, starts.len());
         ok = unsafe { EndPage(dc) } > 0;
     }
@@ -272,10 +285,109 @@ pub fn export() {
         };
         DeleteDC(dc);
     }
-    if !ok {
-        return fail("Windows could not print to \"Microsoft Print to PDF\".");
+    // Complete when EndDoc returns; without the author the driver gives it, the Windows account's full name.
+    ok = ok
+        && file::read(&temp_path)
+            .is_ok_and(|mut pdf| !rtf::blank_pdf_author(&mut pdf) || file::write_atomic(&temp_path, &pdf).is_ok());
+    let out_w = wide(&out);
+    if !ok || unsafe { MoveFileExW(temp.as_ptr(), out_w.as_ptr(), 1 | 8) } == 0 {
+        // REPLACE_EXISTING | WRITE_THROUGH
+        let error = unsafe { GetLastError() };
+        unsafe { DeleteFileW(temp.as_ptr()) };
+        if !ok {
+            return fail("Windows could not print to \"Microsoft Print to PDF\".");
+        }
+        let why = "If it is open in another program, close it, then export again.";
+        return fail(&format!("{out} could not be replaced. {why}\n\n{}", error_text(error)));
     }
-    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) };
+    if let Some(page) = cut {
+        let why = "A table row or a quote taller than a page is cut off at the foot of the page";
+        let note = format!("The PDF is saved as {out}, but it is not complete.\n\n{why} (page {page}).");
+        ask(a.window.get(), &note, MB_OK | MB_ICONWARNING);
+    }
+    // Above 32: an app took the file.
+    if unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) } as usize <= 32 {
+        let why = "no app is set for PDF files, or it could not start";
+        let note = format!("The PDF is saved as {out}.\n\nWindows did not open it: {why}.");
+        ask(a.window.get(), &note, MB_OK | MB_ICONINFO);
+    }
+}
+
+/// Lays out the characters `chrg` in `rc`, printing them when `draw`: the first that did not fit, and in
+/// `fr.rc.bottom` where they ended.
+fn lay_out(body: H, fr: &mut FormatRange, rc: Rect, chrg: Range, draw: bool) -> i32 {
+    (fr.rc, fr.chrg) = (rc, chrg);
+    send(body, EM_FORMATRANGE, draw as usize, fr as *const FormatRange as isize) as i32
+}
+
+/// Where the page from `start` ends, given the first character that did not fit. As in a word processor, no
+/// paragraph leaves one line alone at the foot or the top of a page, and a heading or a table's header row
+/// (\keepn in rtf.rs, which EM_FORMATRANGE ignores) goes over with what follows it.
+fn page_end(body: H, story: &[u16], start: i32, fit: i32) -> i32 {
+    let line = |cp: i32| send(body, EM_EXLINEFROMCHAR, 0, cp as isize) as i32;
+    let after_cr = |to: usize| story[..to].iter().rposition(|&c| c == 13).map_or(0, |i| i + 1);
+    let mut end = fit;
+    // The paragraph `fit` splits, unless it is in a table (rows are never split).
+    let (from, to) = (after_cr(fit as usize), story[fit as usize..].iter().position(|&c| c == 13));
+    let to = to.map_or(story.len(), |n| fit as usize + n);
+    if from < fit as usize && !story[from..to].iter().any(|&c| c == 7 || (0xFFF9..=0xFFFB).contains(&c)) {
+        let (above, below) = (line(fit) - line(from as i32), line(to as i32) - line(fit) + 1);
+        if above == 1 || (below == 1 && above == 2) {
+            end = from as i32;
+        } else if below == 1 {
+            end = send(body, EM_LINEINDEX, (line(fit) - 1) as usize, 0) as i32;
+        }
+    }
+    while end > start {
+        // The paragraph before the break; for a table row's cells, the row from its start.
+        let mut before = after_cr(end as usize - 1);
+        if story[before..end as usize].contains(&0xFFFB) {
+            before = story[..before].iter().rposition(|&c| c == 0xFFF9).unwrap_or(before);
+        }
+        if !keeps_with_next(body, story, before) {
+            break;
+        }
+        end = before as i32;
+    }
+    if end > start {
+        end
+    } else {
+        fit
+    }
+}
+
+/// Whether the paragraph that starts at `cp` goes on the page of the next one (PFE_KEEPNEXT). Read with its first
+/// character selected: RichEdit moves a caret put at a table row's start, one way or the other by where it was.
+fn keeps_with_next(body: H, story: &[u16], cp: usize) -> bool {
+    // A row starts FFF9 CR, then its first cell, which carries the row's format.
+    let at = if story.get(cp) == Some(&0xFFF9) { cp + 2 } else { cp };
+    let mut para = [0u32; 47]; // PARAFORMAT2, 188 bytes; wEffects is the high half of the third word
+    para[0] = 188;
+    send(body, EM_SETSEL, at, at as isize + 1);
+    send(body, EM_GETPARAFORMAT, 0, para.as_mut_ptr() as isize);
+    (para[2] >> 16) & 4 != 0
+}
+
+/// A page that continues a table starts with the table's header row again: printed (or with `draw` false,
+/// measured) at the top. Where the page's own text starts.
+fn repeat_header(body: H, story: &[u16], fr: &mut FormatRange, rc: Rect, start: i32, draw: bool) -> i32 {
+    // A row is FFF9 CR, its cells (each ending in 07), FFFB CR; the rows of a table follow each other.
+    let mut first = start as usize;
+    while story.get(first) == Some(&0xFFF9) && first >= 2 && story[first - 2] == 0xFFFB {
+        match story[..first - 2].iter().rposition(|&c| c == 0xFFF9) {
+            Some(row) => first = row,
+            None => break,
+        }
+    }
+    let end = story[first..].iter().position(|&c| c == 0xFFFB);
+    match end {
+        Some(end) if first < start as usize && keeps_with_next(body, story, first) => {
+            let head = Range { min: first as i32, max: (first + end + 2) as i32 };
+            lay_out(body, fr, rc, head, draw);
+            fr.rc.bottom
+        }
+        _ => rc.top,
+    }
 }
 
 /// The logo as the preview shows it: never downloaded here, which would hold the window up to a minute.

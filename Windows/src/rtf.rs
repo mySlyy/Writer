@@ -8,9 +8,10 @@ use alloc::{format, string::String, vec::Vec};
 
 /// Twips per CSS pixel (at 96 dpi).
 const PX: i32 = 15;
-/// The tallest a picture is shown: the PDF's text height (A4's 842 pt less two 84 pt bands). RichEdit squashes
-/// a picture over 32,767 twips high, and a taller one would not fit on a page.
-const PICTURE_HEIGHT: i32 = (842 - 2 * 84) * 20;
+/// The tallest a picture is shown: the PDF's text height (A4's 842 pt less two 84 pt bands) less 12 pt for the
+/// space above its paragraph (\sb225). RichEdit squashes a picture over 32,767 twips high, and a taller one would
+/// not fit on a page.
+const PICTURE_HEIGHT: i32 = (842 - 2 * 84 - 12) * 20;
 
 /// Body text (15 px, ink): every paragraph and cell starts from it, as \\pard keeps the character formatting.
 const PLAIN: &str = "\\plain\\fs22\\cf1 ";
@@ -85,7 +86,6 @@ pub fn data_url(url: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// %XX escapes decoded (a file name in a Markdown link: "my%20logo.png").
 /// Where a picture's `src` is on disk: beside the document in `dir`, or a full drive path. None for a server share,
 /// a device path or anything else with a colon: opening \\server\share sends this user's Windows credentials to that
 /// server, so a document must not be able to name one.
@@ -98,6 +98,7 @@ pub fn picture_path(src: &str, dir: &str) -> Option<String> {
     (!path.starts_with('\\') && !path.contains(':')).then(|| format!("{dir}\\{path}"))
 }
 
+/// %XX escapes decoded (a file name in a Markdown link: "my%20logo.png").
 pub fn percent_decoded(s: &str) -> String {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::new(), 0);
@@ -203,8 +204,11 @@ pub fn document(html: &str, look: &Look, picture: &mut dyn FnMut(&str) -> Option
         quotes: 0,
         lists: Vec::new(),
         pre: false,
+        pads: (0, 0),
+        row_end: (Frame::Plain, 0),
         size: 22,
         link: None,
+        emphasis: false,
         rows: Vec::new(),
         in_table: false,
         header: false,
@@ -313,10 +317,16 @@ struct Writer<'a> {
     quotes: i32,
     lists: Vec<(bool, u32)>,
     pre: bool,
+    /// Padding above and below the open row of a code block: the block's own is on its first and last rows.
+    pads: (i32, i32),
+    /// The kind of the last quote or code row and where it ends in `out`.
+    row_end: (Frame, usize),
     /// The open paragraph's font size in half points, for inline code (0.9em).
     size: i32,
     /// Inside a link: its target when it can be opened.
     link: Option<bool>,
+    /// The last token closed bold or italic text.
+    emphasis: bool,
     /// A table or the footer, collected cell by cell.
     rows: Vec<Vec<Cell>>,
     in_table: bool,
@@ -325,33 +335,49 @@ struct Writer<'a> {
 
 impl<'a> Writer<'a> {
     fn token(&mut self, token: Token) {
+        let after_emphasis = core::mem::take(&mut self.emphasis);
         match token {
-            Token::Text(t) => self.text(&unescape(t)),
+            Token::Text(t) => self.text(&unescape(t), after_emphasis),
             Token::Open(name, attrs) => self.open(name, attrs),
             Token::Close(name) => self.end(name),
         }
     }
 
-    fn text(&mut self, t: &str) {
+    fn text(&mut self, t: &str, after_emphasis: bool) {
+        // In a table the line ends between its tags are not text: a cell's text has none.
+        if self.in_table && t.contains('\n') {
+            return;
+        }
         if !self.in_table && self.para.is_none() {
             if t.trim().is_empty() {
                 return;
             }
             self.start("", 225);
         }
-        let mut s = String::new();
         if self.pre {
+            // A row per line, so a code block longer than a page goes on over pages (rows are never split).
             for (n, line) in t.split('\n').enumerate() {
                 if n > 0 {
-                    s.push_str("\\line ");
+                    self.pads.1 = 0;
+                    self.close();
+                    self.start("", 0);
+                    self.pads = (0, 150);
                 }
-                escape(line, &mut s);
+                escape(line, self.runs());
             }
-        } else {
-            escape(&t.replace('\n', " "), &mut s);
+            return;
         }
+        let mut s = String::new();
+        escape(&t.replace('\n', " "), &mut s);
         if let Some(cell) = self.rows.last_mut().and_then(|r| r.last_mut()) {
             cell.chars += t.chars().count();
+        }
+        // A space just after bold or italic text goes inside it, where it is as wide: the PDF driver drops a space
+        // that starts a run in another font, and the PDF's text would read "boldnext".
+        let runs = self.runs();
+        if after_emphasis && s.starts_with(' ') && runs.ends_with('}') {
+            runs.insert(runs.len() - 1, ' ');
+            s.remove(0);
         }
         self.runs().push_str(&s);
     }
@@ -367,9 +393,16 @@ impl<'a> Writer<'a> {
     /// Opens a paragraph with `pard` properties and `margin` twips above it.
     fn start(&mut self, pard: &str, margin: i32) {
         self.close();
-        let indent = 600 * self.lists.len() as i32;
-        let sb = self.gap.max(margin);
-        self.gap = 0;
+        // A code block's row is indented for its list already.
+        let indent = if self.pre { 0 } else { 600 * self.lists.len() as i32 };
+        self.gap = self.gap.max(margin);
+        // The space above a quote or a code block is outside its bar or shading, as on the macOS page, unless the
+        // row goes on from one of the same kind.
+        let frame = self.frame();
+        if frame != Frame::Plain && self.row_end != (frame, self.out.len()) {
+            self.spacer();
+        }
+        let sb = core::mem::take(&mut self.gap);
         let mut props = format!("\\sb{sb}\\sa0\\sl{}\\slmult0\\li{indent}", 17 * 20);
         props.push_str(pard);
         self.size = 22;
@@ -403,19 +436,21 @@ impl<'a> Writer<'a> {
             Frame::Quote => "\\clbrdrl\\brdrs\\brdrw45\\brdrcf2",
             Frame::Code => "\\clcbpat5",
         };
-        let pad = if self.pre { 150 } else { 0 };
+        let (top, bottom) = core::mem::take(&mut self.pads);
         self.out.push_str(&format!(
-            "\\trowd\\trgaph180\\trleft{left}\\trpaddt{pad}\\trpaddb{pad}\\trpaddft3\\trpaddfb3{row}\\cellx{}\n",
+            "\\trowd\\trgaph180\\trleft{left}\\trpaddt{top}\\trpaddb{bottom}\\trpaddft3\\trpaddfb3{row}\\cellx{}\n",
             left + self.look.width.max(1440) - left.min(self.look.width / 2)
         ));
         self.out.push_str(&format!("\\pard\\intbl{props}{PLAIN}{runs}\\cell\\row\n"));
+        self.row_end = (self.frame(), self.out.len());
     }
 
-    /// Empty space before a row (rows have no margins of their own).
+    /// Empty space before a row (rows have no margins of their own), on the row's page: a heading before a table
+    /// stays with it.
     fn spacer(&mut self) {
         self.close();
         if self.gap > 0 {
-            self.out.push_str(&format!("\\pard\\sb0\\sa0\\sl-{}\\slmult0\\fs2\\par\n", self.gap));
+            self.out.push_str(&format!("\\pard\\sb0\\sa0\\sl-{}\\slmult0\\keepn\\fs2\\par\n", self.gap));
         }
         self.gap = 0;
     }
@@ -430,7 +465,8 @@ impl<'a> Writer<'a> {
             "p" => self.start("", 225),
             n if heading(n) => {
                 let size = [45, 34, 26, 22, 19, 15][(n.as_bytes()[1] - b'1') as usize];
-                self.start("\\sl0", 280);
+                // Kept with the next paragraph on the PDF's pages (page.rs); a quote's rows have no such rule.
+                self.start(if self.frame() == Frame::Plain { "\\sl0\\keepn" } else { "\\sl0" }, 280);
                 self.size = size;
                 self.runs().push_str(&format!("\\b\\cf2\\fs{size} "));
             }
@@ -464,9 +500,12 @@ impl<'a> Writer<'a> {
                 self.quotes += 1;
             }
             "pre" => {
+                // The text before it (a list item's, a quote's) is closed as what it is, not as code.
+                self.close();
                 self.margin(225);
                 self.pre = true;
                 self.start("", 0);
+                self.pads = (150, 150);
             }
             "hr" => {
                 self.margin(120);
@@ -584,7 +623,11 @@ impl<'a> Writer<'a> {
                 self.footer_row();
                 self.in_table = false;
             }
-            "span" | "strong" | "em" | "del" => self.runs().push('}'),
+            "strong" | "em" => {
+                self.runs().push('}');
+                self.emphasis = true;
+            }
+            "span" | "del" => self.runs().push('}'),
             "code" if !self.pre => self.runs().push('}'),
             "a" => {
                 let close = if self.link == Some(true) { "}}}}" } else { "}" };
@@ -642,11 +685,14 @@ impl<'a> Writer<'a> {
                 ));
             }
             for cell in &row {
-                let head = if cell.header { "\\b\\cf7 " } else { "" };
-                self.out.push_str(&format!("\\pard\\intbl{}\\sa0{PLAIN}{head}{}\\cell", cell.align, cell.runs));
+                // The header row: kept with the first row, and repeated on the pages a long table continues on.
+                let (keep, head) = if cell.header { ("\\keepn", "\\b\\cf7 ") } else { ("", "") };
+                self.out.push_str(&format!("\\pard\\intbl{keep}{}\\sa0{PLAIN}{head}{}\\cell", cell.align, cell.runs));
             }
             self.out.push_str("\\row\n");
         }
+        // Rows that follow (a quote, a code block) are not the table's: page.rs would repeat its header above them.
+        self.out.push_str("\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n");
         self.margin(225);
     }
 
@@ -664,4 +710,44 @@ impl<'a> Writer<'a> {
         }
         self.out.push_str("\\row\n");
     }
+}
+
+/// Blanks the author in a PDF's document information, which follows its streams: Microsoft Print to PDF gives the
+/// Windows account's full name, and the macOS app's PDFs have none. Spaces of the same length keep the offsets in
+/// the cross-reference table right. False when there is no author to blank.
+pub fn blank_pdf_author(pdf: &mut [u8]) -> bool {
+    let from = pdf.windows(9).rposition(|w| w == b"endstream").unwrap_or(0);
+    let Some(at) = pdf[from..].windows(7).position(|w| w == b"/Author").map(|n| from + n) else { return false };
+    let mut end = at + 7;
+    while pdf.get(end).is_some_and(u8::is_ascii_whitespace) {
+        end += 1;
+    }
+    match pdf.get(end) {
+        // A string: backslash escapes, and parentheses that pair within it.
+        Some(b'(') => {
+            let mut depth = 0;
+            while let Some(&c) = pdf.get(end) {
+                end += 1;
+                match c {
+                    b'\\' => end += 1,
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+            if depth != 0 {
+                return false;
+            }
+        }
+        Some(b'<') => match pdf[end..].iter().position(|&c| c == b'>') {
+            Some(n) => end += n + 1,
+            None => return false,
+        },
+        _ => return false,
+    }
+    pdf[at..end].fill(b' ');
+    true
 }

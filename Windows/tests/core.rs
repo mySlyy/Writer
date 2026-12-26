@@ -189,7 +189,8 @@ fn pictures() {
     assert_eq!(p.fit(Some(390), 10_000), (780, 390), "26 pt high");
     assert_eq!(p.fit(None, 1500), (1500, 750), "own size, narrowed to the text width");
     let tall = Picture::new(png(300, 5000)).unwrap();
-    assert_eq!(tall.fit(None, 9000), (808, 13_480), "at most a PDF page of text high, in proportion");
+    let page = "at most a PDF page of text high with its paragraph's space above, in proportion";
+    assert_eq!(tall.fit(None, 9000), (794, 13_240), "{page}");
     assert!(p.rtf(780, 390).starts_with("{\\pict\\pngblip\\picw200\\pich100\\picwgoal780\\pichgoal390 89504e47"));
     let jpeg = [&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0][..], &[0xFF, 0xC0, 0, 11, 8, 0, 50, 0, 80, 3, 1, 0]].concat();
     let j = Picture::new(jpeg).unwrap();
@@ -232,6 +233,58 @@ fn rtf_page() {
     let table = "<table><tr><th>Item</th><th>A</th></tr><tr><td>Outline</td><td>B</td></tr></table>";
     let doc = rtf::document(table, &look, &mut |_| None);
     assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "columns as wide as their text: {doc}");
+    let cells: Vec<&str> = doc.split("\\pard\\intbl").skip(1).collect();
+    assert!(cells[0].contains("\\keepn") && cells[1].contains("\\keepn"), "the header row stays with the next");
+    assert!(!cells[2].contains("\\keepn") && !cells[3].contains("\\keepn"));
+    // As markdown.rs writes a table: the line ends between its tags are not text (no wider column, no blank
+    // paragraph after it), and a quote or code block right after it is not one of its rows.
+    for after in ["> q", "```\nq\n```"] {
+        let md = writer::markdown::html(&format!("| Item | A |\n|---|---|\n| Outline | B |\n\n{after}\n"));
+        let doc = rtf::document(&md, &look, &mut |_| None);
+        assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "{doc}");
+        let after = "B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n\\pard\\sb0\\sa0\\sl-225\\slmult0\\keepn\\fs2\\par\n\\trowd";
+        assert!(doc.contains(after), "{doc}");
+        assert_eq!(doc.matches("\\row").count(), 3, "{doc}");
+    }
+    let doc = rtf::document(&format!("<h2>Costs</h2>{table}"), &look, &mut |_| None);
+    assert!(doc.contains("Costs\\par\n\\pard\\sb0\\sa0\\sl-280\\slmult0\\keepn\\fs2\\par\n\\trowd"), "{doc}");
+    // A code block is a row per line, so one longer than a page goes on over pages (rows are never split); its
+    // padding is above the first line and below the last.
+    let doc = rtf::document("<pre><code>a\n\nc</code></pre>", &look, &mut |_| None);
+    let rows: Vec<&str> = doc.split("\\trowd").skip(1).collect();
+    assert_eq!(rows.len(), 3, "{doc}");
+    assert!(rows[0].contains("\\trpaddt150\\trpaddb0") && rows[0].contains("\\f1\\fs20 a\\cell"), "{doc}");
+    assert!(rows[1].contains("\\trpaddt0\\trpaddb0") && rows[1].contains("\\sb0") && rows[1].contains("\\fs20 \\cell"));
+    assert!(rows[2].contains("\\trpaddt0\\trpaddb150") && rows[2].contains("\\f1\\fs20 c\\cell"), "{doc}");
+    // The text before a code block in a list item or a quote is not one of its rows.
+    for md in ["- item\n\n  ```\n  code\n  ```\n", "> item\n>\n> ```\n> code\n> ```\n"] {
+        let doc = rtf::document(&writer::markdown::html(md), &look, &mut |_| None);
+        assert_eq!(doc.matches("\\clcbpat5").count(), 1, "{doc}");
+        let item = doc.split("\\trowd").find(|row| row.contains("item")).unwrap_or("");
+        assert!(doc.contains("\\f1\\fs20 code\\cell") && !item.contains("\\clcbpat5"), "{doc}");
+    }
+    // As on the macOS page, the space above a quote or a code block is outside its bar or shading (a row of the
+    // same kind goes on inside it), and code in a list is indented once, by its row.
+    let md = "Text\n\n> q1\n>\n> q2\n\n```\nc\n```\n\n- item\n\n  ```\n  d\n  ```\n";
+    let doc = rtf::document(&writer::markdown::html(md), &look, &mut |_| None);
+    let rows: Vec<&str> = doc.split("\\trowd").skip(1).collect();
+    assert_eq!(rows.len(), 4, "{doc}");
+    let spaced = |row: &str| doc.contains(&format!("\\slmult0\\keepn\\fs2\\par\n\\trowd{row}"));
+    assert!(spaced(rows[0]) && rows[0].contains("\\sb0") && rows[0].contains("q1"), "{doc}");
+    assert!(!spaced(rows[1]) && rows[1].contains("\\sb225") && rows[1].contains("q2"), "{doc}");
+    assert!(spaced(rows[2]) && rows[2].contains("\\sb0") && rows[2].contains(" c\\cell"), "{doc}");
+    assert!(rows[3].contains("\\trleft600") && rows[3].contains("\\li0") && rows[3].contains(" d\\cell"), "{doc}");
+    let doc = rtf::document("<pre><code>a</code></pre><blockquote><p>q</p></blockquote>", &look, &mut |_| None);
+    assert!(doc.contains("\\trpaddt150\\trpaddb150") && doc.contains("\\trpaddt0\\trpaddb0"), "{doc}");
+    // A space after bold or italic text is inside it, where it is as wide: the PDF driver drops a space that starts
+    // a run in another font, and the PDF's text read "boldnext".
+    let doc = rtf::document("<p><strong>a</strong> b <em>c</em>\nd <code>e</code> f</p>", &look, &mut |_| None);
+    assert!(doc.contains("{\\b a }b {\\i c }d {\\f1\\fs19 e} f\\par"), "{doc}");
+    let doc = rtf::document("<table><tr><td><strong>a</strong> b</td></tr></table>", &look, &mut |_| None);
+    assert!(doc.contains("{\\b a }b\\cell"), "{doc}");
+    let doc = rtf::document("<h2>Next steps</h2><p>x</p><blockquote><h3>Q</h3></blockquote>", &look, &mut |_| None);
+    let spaces = doc.matches("\\slmult0\\keepn\\fs2\\par").count();
+    assert_eq!(doc.matches("\\keepn").count() - spaces, 1, "a heading stays with the next, except in a quote's row");
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
     let doc = rtf::document(&wide, &look, &mut |_| None);
     assert!(doc.contains("\\cellx9000"), "narrowed to the page");
@@ -278,4 +331,23 @@ fn local_picture_paths() {
     for src in refused {
         assert_eq!(rtf::picture_path(src, dir), None, "{src}");
     }
+}
+
+/// Microsoft Print to PDF gives the Windows account's full name as the PDF's author: blanked where it stands, so
+/// the cross-reference table's offsets stay right. Not in a stream, which comes before the document information.
+#[test]
+fn pdf_author_blanked() {
+    let streams = &b"1 0 obj\n<< /Length 20 >>\nstream\n/Author (in a stream)\nendstream\nendobj\n9 0 obj\n<<\n"[..];
+    let entry = &b"/Author (\xfe\xff\x00a\\)(b) c)"[..];
+    let rest = &b"\n/Title (t)\n>>\nendobj\nxref\n"[..];
+    let mut pdf = [streams, entry, rest].concat();
+    assert!(rtf::blank_pdf_author(&mut pdf));
+    assert_eq!(pdf, [streams, &vec![b' '; entry.len()], rest].concat());
+    assert!(!rtf::blank_pdf_author(&mut pdf), "blanked once");
+    let mut hex = b"endstream\n<< /Author <FEFF0041> /Title (t) >>".to_vec();
+    assert!(rtf::blank_pdf_author(&mut hex));
+    assert_eq!(hex, b"endstream\n<<                    /Title (t) >>");
+    let mut open = b"endstream\n<< /Author (no end >>".to_vec();
+    assert!(!rtf::blank_pdf_author(&mut open));
+    assert_eq!(open, b"endstream\n<< /Author (no end >>", "left as it is");
 }
