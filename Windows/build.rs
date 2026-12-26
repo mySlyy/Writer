@@ -28,8 +28,10 @@ fn main() {
     println!("cargo:rerun-if-changed=writer.manifest");
     resource(&mut res, 24, 1, &fs::read("writer.manifest").unwrap());
     fs::write(&out, res).unwrap();
-    // /Brepro: no link time in the file, so the same source builds the same bytes.
-    for arg in ["/ENTRY:start", "/Brepro", "libvcruntime.lib", "libcmt.lib", out.to_str().unwrap()] {
+    // /Brepro: no link time in the file, so the same source builds the same bytes. /DEPENDENTLOADFLAG: the DLLs
+    // Writer imports come from System32 only, never from the folder it was started in (such as Downloads).
+    let link = ["/ENTRY:start", "/Brepro", "/DEPENDENTLOADFLAG:0x800", "libvcruntime.lib", "libcmt.lib"];
+    for arg in link.into_iter().chain([out.to_str().unwrap()]) {
         println!("cargo:rustc-link-arg-bins={arg}");
     }
     // Unoptimised builds keep alloc code that names strlen; release builds drop it and need no C library.

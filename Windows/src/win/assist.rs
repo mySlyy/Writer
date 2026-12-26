@@ -294,8 +294,7 @@ fn pipe_name() -> Result<String, String> {
     let mut buf = [0u16; 512];
     let n = unsafe { GetEnvironmentVariableW(wide("HAVEN_SOCKET").as_ptr(), buf.as_mut_ptr(), 512) } as usize;
     if n > 0 && n < 512 {
-        let name = narrow(&buf);
-        return Ok(if name.starts_with(r"\\.\pipe\") { name } else { format!(r"\\.\pipe\{name}") });
+        return haven::local_pipe(&narrow(&buf)).ok_or_else(|| "HAVEN_SOCKET is not a pipe on this computer.".into());
     }
     let token = token(unsafe { GetCurrentProcess() }, 1).ok_or("Windows did not tell who you are.")?;
     let mut s = null_mut();
@@ -451,7 +450,11 @@ impl Pipe {
 
     fn hello(&mut self) -> Result<Json, String> {
         self.send(1, "haven/initialize", haven::initialize(VERSION))?;
-        self.answer(1, &mut Vec::new(), &mut |_| {})
+        let hello = self.answer(1, &mut Vec::new(), &mut |_| {})?;
+        match hello.get("protocol").and_then(Json::str) {
+            Some(protocol) if haven::compatible(protocol) => Ok(hello),
+            _ => Err(haven::explain(-32001, "")),
+        }
     }
 }
 

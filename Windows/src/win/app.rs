@@ -118,7 +118,7 @@ pub fn run() -> u32 {
     unsafe {
         *APP.0.get() = Some(a);
         OleInitialize(null_mut());
-        LoadLibraryW(wide("msftedit.dll").as_ptr());
+        LoadLibraryExW(wide("msftedit.dll").as_ptr(), null_mut(), 0x800); // only from System32
     }
     page::load_fonts();
     load_brands();

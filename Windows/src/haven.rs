@@ -7,7 +7,7 @@ use alloc::{format, string::String, vec};
 
 pub const PROTOCOL: &str = "haven.v1";
 
-/// Larger documents are not sent: Haven reads messages up to 4 MiB, and a revision this long is no edit.
+/// Larger documents are not sent: Haven passes messages of up to 4 MiB to slyyd, and a revision this long is no edit.
 pub const MAX_DOCUMENT: usize = 512 * 1024;
 
 const SYSTEM: &str =
@@ -19,6 +19,23 @@ structure and formatting unless the instruction asks otherwise.";
 pub fn request(id: i64, method: &str, params: Json) -> String {
     let id = Json::Num(id as f64);
     obj([("jsonrpc", s("2.0")), ("id", id), ("method", s(method)), ("params", params)]).to_line() + "\n"
+}
+
+/// Whether Haven's answer to haven/initialize has Writer's major: "haven.v1" or "haven.v1.<n>" (spec 003 S4).
+pub fn compatible(protocol: &str) -> bool {
+    match protocol.strip_prefix(PROTOCOL) {
+        Some("") => true,
+        Some(rest) => rest.strip_prefix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+        None => false,
+    }
+}
+
+/// HAVEN_SOCKET as a pipe on this computer ("name" or \\.\pipe\name). A separator would let Windows leave the
+/// pipe namespace: \\.\pipe\..\UNC\host\... opens a pipe on another computer.
+pub fn local_pipe(name: &str) -> Option<String> {
+    let name = name.strip_prefix(r"\\.\pipe\").unwrap_or(name);
+    let local = !name.contains(['\\', '/']) && !name.trim_matches('.').is_empty();
+    local.then(|| format!(r"\\.\pipe\{name}"))
 }
 
 pub fn initialize(version: &str) -> Json {
