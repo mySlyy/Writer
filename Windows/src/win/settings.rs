@@ -17,6 +17,9 @@ const DELETE: u16 = 106;
 const SAVE: u16 = IDOK as u16;
 const CLOSE: u16 = IDCANCEL as u16;
 const ERROR: u16 = 107;
+const HEADING: u16 = 108;
+const DIVIDER: u16 = 109;
+const NOTE: u16 = 125;
 /// Shown in the error line, but not an error.
 const HINT: &str = "Choose a brand, or make one with New Brand.";
 /// The form's fields, in order.
@@ -106,31 +109,34 @@ fn add(w: H, class: &str, text: &str, style: u32, id: u16, (x, y, cx, cy): (i32,
     control(w, class, text, style, id, (scale(x), scale(y), scale(cx), scale(cy)), ui_font(false))
 }
 
-/// The settings' font (semibold for the section headings), made once at the main window's DPI.
+/// The settings' font (or the small semibold of a section's name), made once at the main window's DPI.
 fn ui_font(heading: bool) -> H {
     static FONTS: [AtomicPtr<core::ffi::c_void>; 2] = [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())];
     let slot = &FONTS[heading as usize];
     if slot.load(Ordering::Relaxed).is_null() {
         let dpi = unsafe { GetDpiForWindow(app().window.get()) };
-        slot.store(app::ui_font(dpi, if heading { 600 } else { 0 }), Ordering::Relaxed);
+        slot.store(app::ui_font(dpi, heading), Ordering::Relaxed);
     }
     slot.load(Ordering::Relaxed)
 }
 
-fn heading(w: H, text: &str, rect: (i32, i32, i32, i32)) {
-    send(add(w, "STATIC", text, 0, 0, rect), WM_SETFONT, ui_font(true) as usize, 0);
+/// A section's name as slyy.ai sets one: capitals, muted, over a 1 px rule across the window. The rule comes first,
+/// so the name stays right before the section's first control and names it for screen readers (the Brands list).
+fn heading(w: H, text: &str, (x, y): (i32, i32)) {
+    add(w, "STATIC", "", 0, DIVIDER, (x, y + 16, 804, 1));
+    send(add(w, "STATIC", text, 0, HEADING, (x, y, 200, 15)), WM_SETFONT, ui_font(true) as usize, 0);
 }
 
 fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
     let tab = WS_TABSTOP;
-    heading(w, "General", (16, 12, 200, 20));
+    heading(w, "GENERAL", (16, 12));
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
     add(w, "BUTTON", "O&pen .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
     add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 660, 20));
     // Alt and the underlined letter of a label go to its field (or the list), as in any Windows dialog.
-    heading(w, "&Brands", (16, 110, 200, 20));
+    heading(w, "&BRANDS", (16, 110));
     add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 428));
     add(w, "BUTTON", "N&ew Brand", tab, NEW, (16, 572, 190, 28));
     let labels = [
@@ -169,7 +175,7 @@ fn create(w: H) {
         add(w, "STATIC", ["Footer, left", "Footer, middle", "Footer, right"][n], 0, 0, (340, 428, 0, 0));
         add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 162, 428, 156, 84));
     }
-    add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 480, 20));
+    add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, NOTE, (340, 516, 480, 20));
     add(w, "BUTTON", "Ac&tive (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 480, 22));
     add(w, "BUTTON", "&Delete Brand", tab, DELETE, (340, 572, 120, 28));
     add(w, "BUTTON", "&Save", BS_DEFPUSHBUTTON | tab, SAVE, (700, 572, 120, 28));
@@ -411,13 +417,27 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             if FIELDS.contains(&id) {
                 return DefWindowProcW(w, m, wp, lp);
             }
-            let brush = label_colours(wp as H, id == ERROR && text_of(lp as H) != HINT);
+            let problem = id == ERROR && text_of(lp as H) != HINT;
+            let text = if problem {
+                DANGER
+            } else if [HEADING, NOTE, ERROR].contains(&id) {
+                MUTED
+            } else {
+                INK
+            };
+            let brush = label_colours(wp as H, text, if id == DIVIDER { RULE } else { WHITE });
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
                 return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
             }
             return brush;
         }
-        WM_CTLCOLORBTN => return label_colours(wp as H, false),
+        WM_CTLCOLORBTN => return label_colours(wp as H, INK, WHITE),
+        WM_NOTIFY => {
+            let id = GetDlgCtrlID(core::ptr::read_unaligned(lp as *const NmHdr).from) as u16;
+            if let Some(r) = draw_button(lp, id == SAVE, id == DELETE, WHITE) {
+                return r;
+            }
+        }
         WM_COLOURS => {
             match *alloc::boxed::Box::from_raw(lp as *mut Colours) {
                 Ok(c) => {

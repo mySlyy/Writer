@@ -290,7 +290,7 @@ fn create(window: H) {
     let a = app();
     a.window.set(window);
     a.dpi.set(unsafe { GetDpiForWindow(window) });
-    a.font.set(ui_font(a.dpi.get(), 0));
+    a.font.set(ui_font(a.dpi.get(), false));
     // Names for screen readers: a control's name is the label before it.
     a.label.set(child("STATIC", "Brand", SS_CENTERIMAGE, 0));
     a.brands.set(child("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, BRANDS));
@@ -383,13 +383,14 @@ pub fn char_format() -> CharFormat {
     cf
 }
 
-/// The system's UI font at `dpi`; `weight` 0 keeps its weight (600 is semibold, for headings).
-pub fn ui_font(dpi: u32, weight: i32) -> H {
+/// The system's UI font at `dpi`; a `heading`, a section's name, in it semibold at 11 px.
+pub fn ui_font(dpi: u32, heading: bool) -> H {
     let mut lf = [0u8; 92];
     unsafe {
         SystemParametersInfoForDpi(0x1F, 92, lf.as_mut_ptr().cast(), 0, dpi); // SPI_GETICONTITLELOGFONT
-        if weight > 0 {
-            lf[16..20].copy_from_slice(&weight.to_le_bytes()); // LOGFONTW.lfWeight
+        if heading {
+            lf[0..4].copy_from_slice(&(-11 * dpi as i32 / 96).to_le_bytes()); // LOGFONTW.lfHeight
+            lf[16..20].copy_from_slice(&600i32.to_le_bytes()); // lfWeight
         }
         CreateFontIndirectW(&lf)
     }
@@ -412,7 +413,7 @@ fn layout() {
     place(a.label.get(), scale(10), mid - cy / 2, scale(44), cy);
     place(a.brands.get(), scale(56), mid - cy / 2, scale(200), scale(300));
     place(a.apply.get(), scale(268), mid - cy / 2, scale(140), cy);
-    place(a.export.get(), width - scale(118), mid - scale(14), scale(110), scale(28));
+    place(a.export.get(), width - scale(118), mid - cy / 2, scale(110), cy);
     let free = (width - gap).max(0);
     let left = ((free as f32 * a.ratio.get()) as i32)
         .clamp(scale(280).min(free), (free - scale(320)).max(scale(280)).min(free));
@@ -746,7 +747,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_DPICHANGED => {
             a.dpi.set((wp & 0xFFFF) as u32);
-            let old = a.font.replace(ui_font(a.dpi.get(), 0));
+            let old = a.font.replace(ui_font(a.dpi.get(), false));
             // Every label and button has the new font before the old one goes; the panes keep their own.
             let mut c = GetWindow(w, 5); // GW_CHILD
             while !c.is_null() {
@@ -768,10 +769,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             let mut ps = [0u8; 72];
             let dc = BeginPaint(w, &mut ps);
             let (rc, (from, to)) = (rect(w, GetClientRect), splitter());
-            let line = Rect { left: 0, top: scale(40), right: rc.right, bottom: scale(40) + 1 };
-            let bar = Rect { left: from, top: scale(40), right: to, bottom: rc.bottom };
-            FillRect(dc, &line, GetSysColorBrush(COLOR_BTNFACE));
-            FillRect(dc, &bar, GetSysColorBrush(COLOR_BTNFACE));
+            // Slyy's 1 px rules: under the toolbar, and down the middle of the splitter.
+            let rule = if contrast() { GetSysColorBrush(COLOR_BTNFACE) } else { brush(dc, RULE) };
+            let mid = (from + to) / 2;
+            FillRect(dc, &Rect { left: 0, top: scale(40), right: rc.right, bottom: scale(40) + 1 }, rule);
+            FillRect(dc, &Rect { left: mid, top: scale(40), right: mid + 1, bottom: rc.bottom }, rule);
             EndPaint(w, &ps);
         }
         WM_SETCURSOR if wp as H == w => {
@@ -805,7 +807,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_NOTIFY => {
-            if core::ptr::read_unaligned(lp as *const NmHdr).code == EN_LINK {
+            let hdr = core::ptr::read_unaligned(lp as *const NmHdr);
+            if let Some(r) = draw_button(lp, hdr.from == a.export.get(), false, WHITE) {
+                return r;
+            }
+            if hdr.code == EN_LINK {
                 let link = core::ptr::read_unaligned(lp as *const EnLink);
                 if link.msg == WM_LBUTTONUP {
                     page::follow(link.chrg);
@@ -849,7 +855,9 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             DragFinish(wp as H);
             file::show(&narrow(&buf));
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H, false),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            return label_colours(wp as H, if lp as H == a.label.get() { MUTED } else { INK }, WHITE)
+        }
         WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {
             if file::confirm_discard() {
