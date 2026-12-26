@@ -299,6 +299,12 @@ extern "system" {
     pub fn InvalidateRect(w: H, r: *const Rect, erase: i32) -> i32;
     pub fn SetFocus(w: H) -> H;
     pub fn GetFocus() -> H;
+    pub fn IsChild(parent: H, w: H) -> i32;
+    pub fn IsWindowEnabled(w: H) -> i32;
+    pub fn GetWindow(w: H, cmd: u32) -> H;
+    pub fn GetWindowLongPtrW(w: H, index: i32) -> isize;
+    pub fn SetWindowLongPtrW(w: H, index: i32, value: isize) -> isize;
+    pub fn NotifyWinEvent(event: u32, w: H, object: i32, child: i32);
     pub fn GetAncestor(w: H, flags: u32) -> H;
     pub fn SetForegroundWindow(w: H) -> i32;
     pub fn IsIconic(w: H) -> i32;
@@ -362,6 +368,7 @@ extern "system" {
     pub fn SelectObject(dc: H, o: H) -> H;
     pub fn CreateSolidBrush(c: u32) -> H;
     pub fn SetTextColor(dc: H, c: u32) -> u32;
+    pub fn SetBkColor(dc: H, c: u32) -> u32;
     pub fn SetBkMode(dc: H, mode: i32) -> i32;
     pub fn AddFontResourceExW(name: *const u16, flags: u32, reserved: H) -> i32;
     pub fn CreateDCW(driver: *const u16, device: *const u16, port: *const u16, mode: *const u8) -> H;
@@ -394,6 +401,7 @@ extern "system" {
 #[link(name = "ole32")]
 extern "system" {
     pub fn OleInitialize(reserved: H) -> i32;
+    pub fn CoCreateInstance(class: *const Guid, outer: H, context: u32, iid: *const Guid, object: *mut H) -> i32;
     pub fn CoTaskMemFree(p: H);
 }
 
@@ -477,6 +485,7 @@ pub const WM_QUERYENDSESSION: u32 = 0x0011;
 pub const WM_SETCURSOR: u32 = 0x0020;
 pub const WM_GETMINMAXINFO: u32 = 0x0024;
 pub const WM_SETFONT: u32 = 0x0030;
+pub const WM_GETFONT: u32 = 0x0031;
 pub const WM_NOTIFY: u32 = 0x004E;
 pub const WM_CONTEXTMENU: u32 = 0x007B;
 pub const WM_GETDLGCODE: u32 = 0x0087;
@@ -523,7 +532,9 @@ pub const BS_DEFPUSHBUTTON: u32 = 1;
 pub const BS_AUTOCHECKBOX: u32 = 3;
 pub const CBS_DROPDOWNLIST: u32 = 3;
 pub const LBS_NOTIFY: u32 = 1;
+pub const SS_NOPREFIX: u32 = 0x80;
 pub const SS_NOTIFY: u32 = 0x100;
+pub const SS_CENTERIMAGE: u32 = 0x200;
 
 pub const BM_GETCHECK: u32 = 0xF0;
 pub const BM_SETCHECK: u32 = 0xF1;
@@ -536,11 +547,14 @@ pub const LB_ADDSTRING: u32 = 0x180;
 pub const LB_RESETCONTENT: u32 = 0x184;
 pub const LB_SETCURSEL: u32 = 0x186;
 pub const LB_GETCURSEL: u32 = 0x188;
+pub const LB_GETITEMDATA: u32 = 0x199;
+pub const LB_SETITEMDATA: u32 = 0x19A;
 pub const LBN_SELCHANGE: u32 = 1;
 pub const EN_CHANGE: u32 = 0x300;
 pub const EN_LINK: u32 = 0x70B;
 pub const EM_SETSEL: u32 = 0xB1;
 pub const EM_REPLACESEL: u32 = 0xC2;
+pub const EM_SETLIMITTEXT: u32 = 0xC5;
 pub const EM_SETREADONLY: u32 = 0xCF;
 pub const EM_EXGETSEL: u32 = 0x434;
 pub const EM_EXLIMITTEXT: u32 = 0x435;
@@ -592,6 +606,7 @@ pub const IDOK: usize = 1;
 pub const IDCANCEL: usize = 2;
 
 pub const COLOR_WINDOW: i32 = 5;
+pub const COLOR_WINDOWTEXT: i32 = 8;
 pub const COLOR_HIGHLIGHT: i32 = 13;
 pub const COLOR_BTNFACE: i32 = 15;
 
@@ -614,6 +629,46 @@ pub fn narrow(w: &[u16]) -> String {
 /// A NUL-terminated UTF-16 string from the system, without its NUL.
 pub unsafe fn from_ptr(p: *const u16) -> Vec<u16> {
     core::slice::from_raw_parts(p, lstrlenW(p) as usize).to_vec()
+}
+
+/// CreateWindowExW with Rust strings, at `(x, y, width, height)`; `id` is a control's ID or a window's menu.
+pub fn new_window(ex: u32, class: &str, text: &str, style: u32, at: (i32, i32, i32, i32), parent: H, id: H) -> H {
+    let (class, text, (x, y, cx, cy)) = (wide(class), wide(text), at);
+    let instance = unsafe { GetModuleHandleW(null()) };
+    unsafe { CreateWindowExW(ex, class.as_ptr(), text.as_ptr(), style, x, y, cx, cy, parent, id, instance, null_mut()) }
+}
+
+/// A colour as Windows takes it (COLORREF): red in the low byte.
+pub fn colorref((r, g, b): (u8, u8, u8)) -> u32 {
+    r as u32 | (g as u32) << 8 | (b as u32) << 16
+}
+
+/// WM_CTLCOLORSTATIC and WM_CTLCOLORBTN: a label in the window's own colours, which a contrast theme changes.
+pub fn label_colours(dc: H) -> isize {
+    unsafe {
+        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+        SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+        GetSysColorBrush(COLOR_WINDOW) as isize
+    }
+}
+
+/// WM_ACTIVATE for a window of controls. Going inactive, it remembers the focused control (in GWLP_USERDATA);
+/// coming back, that control has the focus again, as in a dialog. False when there was none to give it back.
+pub fn keep_focus(w: H, wp: usize) -> bool {
+    const GWLP_USERDATA: i32 = -21;
+    unsafe {
+        if wp & 0xFFFF == 0 {
+            let focus = GetFocus();
+            SetWindowLongPtrW(w, GWLP_USERDATA, if IsChild(w, focus) != 0 { focus as isize } else { 0 });
+            return false;
+        }
+        let focus = GetWindowLongPtrW(w, GWLP_USERDATA) as H;
+        let usable = !focus.is_null() && IsChild(w, focus) != 0 && IsWindowEnabled(focus) != 0;
+        if usable {
+            SetFocus(focus);
+        }
+        usable
+    }
 }
 
 pub fn send(w: H, m: u32, wp: usize, lp: isize) -> isize {

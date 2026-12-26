@@ -1,7 +1,7 @@
 //! Settings, as on macOS: General (open .md files with Writer, Haven's status) and Brands (the list, New Brand, and
 //! the selected brand's form: kept with Save; Active, New and Delete take effect at once). Esc closes it.
 
-use super::app::{self, app, instance, scale};
+use super::app::{self, app, scale};
 use super::{assist, file, net, sys::*};
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
@@ -40,7 +40,6 @@ pub fn show() {
         unsafe { SetForegroundWindow(open) };
         return;
     }
-    let (class, title) = (wide(CLASS), wide("Settings"));
     let mut r = Rect { left: 0, top: 0, right: scale(720), bottom: scale(HEIGHT) };
     let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
@@ -58,20 +57,7 @@ pub fn show() {
         let width = r.right - r.left;
         let x = (main.left + scale(40)).min(work.right - width).max(work.left);
         let y = (main.top + scale(40)).min(work.bottom - height).max(work.top);
-        let w = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            style,
-            x,
-            y,
-            width,
-            height,
-            app().window.get(),
-            null_mut(),
-            instance(),
-            null_mut(),
-        );
+        let w = new_window(0, CLASS, "Settings", style, (x, y, width, height), main_window, null_mut());
         ShowWindow(w, 1);
     }
 }
@@ -111,22 +97,8 @@ fn item(id: u16) -> H {
 
 fn add(w: H, class: &str, text: &str, style: u32, id: u16, (x, y, cx, cy): (i32, i32, i32, i32)) -> H {
     let ex = if class == "EDIT" || class == "LISTBOX" { WS_EX_CLIENTEDGE } else { 0 };
-    let c = unsafe {
-        CreateWindowExW(
-            ex,
-            wide(class).as_ptr(),
-            wide(text).as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
-            scale(x),
-            scale(y),
-            scale(cx),
-            scale(cy),
-            w,
-            id as usize as H,
-            instance(),
-            null_mut(),
-        )
-    };
+    let at = (scale(x), scale(y), scale(cx), scale(cy));
+    let c = new_window(ex, class, text, WS_CHILD | WS_VISIBLE | style, at, w, id as usize as H);
     send(c, WM_SETFONT, ui_font(false) as usize, 0);
     c
 }
@@ -151,25 +123,43 @@ fn create(w: H) {
     let tab = WS_TABSTOP;
     heading(w, "General", (16, 12, 200, 20));
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
-    add(w, "BUTTON", "Open .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
+    add(w, "BUTTON", "O&pen .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
-    add(w, "STATIC", "Checking...", 0, HAVEN, (160, 76, 540, 20));
-    heading(w, "Brands", (16, 110, 200, 20));
-    add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 400));
-    add(w, "BUTTON", "New Brand", tab, NEW, (16, 544, 190, 28));
-    let labels =
-        ["Name", "Website", "Headings colour", "Link colour", "Text colour", "Text font", "Code font", "Logo URL"];
+    add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 540, 20));
+    // Alt and the underlined letter of a label go to its field (or the list), as in any Windows dialog.
+    heading(w, "&Brands", (16, 110, 200, 20));
+    add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 428));
+    add(w, "BUTTON", "N&ew Brand", tab, NEW, (16, 572, 190, 28));
+    let labels = [
+        "&Name",
+        "&Website",
+        "&Headings colour",
+        "&Link colour",
+        "Te&xt colour",
+        "Text &font",
+        "&Code font",
+        "L&ogo URL",
+    ];
     let rows = [136, 168, 236, 268, 300, 332, 364, 396];
-    for (n, (label, y)) in labels.iter().zip(rows).enumerate() {
-        add(w, "STATIC", label, 0, 0, (222, y + 4, 116, 20));
+    // A label is level with its field's text, which an edit draws inside its border and a pixel lower.
+    let down = unsafe { GetSystemMetricsForDpi(46, app::dpi() as u32) } + 1; // SM_CYEDGE
+    let label = |text: &str, y: i32| {
+        let c = add(w, "STATIC", text, 0, 0, (222, y, 116, 20));
+        unsafe { MoveWindow(c, scale(222), scale(y) + down, scale(116), scale(20), 0) };
+    };
+    for (n, (text, y)) in labels.iter().zip(rows).enumerate() {
+        label(text, y);
         let width = if (2..5).contains(&n) { 100 } else { 360 };
         add(w, "EDIT", "", ES_AUTOHSCROLL | tab, FIELDS[n], (340, y, width, 24));
         if (2..5).contains(&n) {
             add(w, "STATIC", "", SS_NOTIFY, SWATCHES[n - 2], (448, y + 2, 20, 20));
         }
+        if n == 1 {
+            // Next in the Tab order after the website it reads.
+            add(w, "BUTTON", "Refresh Colo&urs from Website", tab, REFRESH, (460, 200, 240, 28));
+        }
     }
-    add(w, "BUTTON", "Refresh Colours from Website", tab, REFRESH, (340, 200, 240, 28));
-    add(w, "STATIC", "Footer", 0, 0, (222, 432, 116, 20));
+    label("Foote&r", 428);
     for (n, align) in [0, ES_CENTER, ES_RIGHT].iter().enumerate() {
         let style = ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | align | tab;
         // A label of no size names each box for screen readers, as on macOS.
@@ -177,36 +167,77 @@ fn create(w: H) {
         add(w, "EDIT", "", style, FIELDS[8 + n], (340 + n as i32 * 122, 428, 116, 84));
     }
     add(w, "STATIC", "Left, middle, right; n/N is the page number.", 0, 0, (340, 516, 360, 20));
-    add(w, "BUTTON", "Active (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 360, 22));
-    add(w, "BUTTON", "Delete Brand", tab, DELETE, (340, 572, 120, 28));
-    add(w, "BUTTON", "Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
-    add(w, "STATIC", "", 0, ERROR, (222, 610, 480, 34));
+    add(w, "BUTTON", "Ac&tive (offered in the brand menus)", BS_AUTOCHECKBOX | tab, ACTIVE, (340, 540, 360, 22));
+    add(w, "BUTTON", "&Delete Brand", tab, DELETE, (340, 572, 120, 28));
+    add(w, "BUTTON", "&Save", BS_DEFPUSHBUTTON | tab, SAVE, (580, 572, 120, 28));
+    add(w, "STATIC", "", SS_NOPREFIX, ERROR, (222, 610, 480, 34));
+    for line in [HAVEN, ERROR] {
+        app::live_region(item(line), true);
+    }
     fill_list(None);
+    show_form();
+    // Keys go to a control from the start: the list, where a brand is chosen.
+    unsafe { SetFocus(item(LIST)) };
     let status = w as usize;
     net::thread(move || net::post(status, WM_STATUS, assist::status()));
 }
 
-/// The brands, inactive ones marked; `select` selected (and its form shown).
+/// The brands, inactive ones marked, each entry holding its brand's key; `select` selected.
 fn fill_list(select: Option<&str>) {
     let list = item(LIST);
     send(list, LB_RESETCONTENT, 0, 0);
     let store = app().store.borrow();
-    let mut at = None;
-    for (n, b) in store.all.iter().enumerate() {
+    let mut at = usize::MAX;
+    for b in &store.all {
         let name = if b.inactive { format!("{} (switched off)", b.name) } else { b.name.clone() };
-        send(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
+        let n = send(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize) as usize;
+        send(list, LB_SETITEMDATA, n, key(&b.id) as isize);
         if Some(b.id.as_str()) == select {
-            at = Some(n);
+            at = n;
         }
     }
     drop(store);
-    send(list, LB_SETCURSEL, at.unwrap_or(usize::MAX), 0);
-    show_form();
+    send(list, LB_SETCURSEL, at, 0);
+}
+
+/// The store was read again (another window saved brands.json): the list again with the same brand selected, and
+/// the form as typed. A brand deleted elsewhere leaves an empty form.
+pub fn listed() {
+    if !WINDOW.load(Ordering::Relaxed).is_null() {
+        let id = selected().map(|b| b.id);
+        fill_list(id.as_deref());
+        if id.is_none() {
+            show_form();
+        }
+    }
+}
+
+/// A brand's id as a number for its list entry (FNV-1a), so the entry finds its brand by id, also after the store
+/// was read again and the brands moved.
+fn key(id: &str) -> usize {
+    id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) as usize
 }
 
 fn selected() -> Option<Brand> {
-    let n = send(item(LIST), LB_GETCURSEL, 0, 0);
-    app().store.borrow().all.get(usize::try_from(n).ok()?).cloned()
+    let n = usize::try_from(send(item(LIST), LB_GETCURSEL, 0, 0)).ok()?;
+    let key_of_entry = send(item(LIST), LB_GETITEMDATA, n, 0) as usize;
+    app().store.borrow().all.iter().find(|b| key(&b.id) == key_of_entry).cloned()
+}
+
+/// Switches a control on or off. One with the focus first hands it to the brand list, or the keys would go nowhere.
+fn enable(id: u16, on: bool) {
+    let c = item(id);
+    unsafe {
+        if !on && GetFocus() == c {
+            SetFocus(item(LIST));
+        }
+        EnableWindow(c, on as i32);
+    }
+}
+
+/// The error line, which screen readers read out when it changes.
+fn error(text: &str) {
+    app::announce(item(ERROR), text);
 }
 
 /// The selected brand in the form, or an empty form that can't be used.
@@ -221,10 +252,10 @@ fn show_form() {
     }
     send(item(ACTIVE), BM_SETCHECK, (on && !b.inactive) as usize, 0);
     for id in FIELDS.iter().chain(&[ACTIVE, DELETE, SAVE]) {
-        unsafe { EnableWindow(item(*id), on as i32) };
+        enable(*id, on);
     }
     update_refresh();
-    set_text(item(ERROR), if on { "" } else { HINT });
+    error(if on { "" } else { HINT });
 }
 
 /// The form as a brand (the selected one's id).
@@ -242,11 +273,14 @@ fn form() -> Option<Brand> {
 
 fn store(brand: Brand) {
     let id = brand.id.clone();
+    // Another window may have saved brands since: only this brand changes in what the file holds now.
+    app::load_brands();
     app().store.borrow_mut().save(brand);
     let result = app::save_brands();
     fill_list(Some(&id));
+    show_form();
     if let Err(e) = result {
-        set_text(item(ERROR), &format!("The brands could not be saved: {e}"));
+        error(&format!("The brands could not be saved: {e}"));
     }
 }
 
@@ -262,14 +296,14 @@ fn website() -> Option<String> {
 
 fn update_refresh() {
     let busy = text_of(item(REFRESH)).starts_with("Refreshing");
-    unsafe { EnableWindow(item(REFRESH), (!busy && selected().is_some() && website().is_some()) as i32) };
+    enable(REFRESH, !busy && selected().is_some() && website().is_some());
 }
 
 fn command(id: u16, code: u32) {
     match id {
         ASSOCIATE => {
             if !file::associate() {
-                set_text(item(ERROR), "Windows did not accept the file association.");
+                error("Windows did not accept the file association.");
             }
         }
         LIST if code == LBN_SELCHANGE => show_form(),
@@ -290,21 +324,23 @@ fn command(id: u16, code: u32) {
         }
         DELETE => {
             if let Some(b) = selected() {
+                app::load_brands(); // as in store(): only this brand goes
                 app().store.borrow_mut().remove(&b.id);
                 let result = app::save_brands();
                 fill_list(None);
+                show_form();
                 if let Err(e) = result {
-                    set_text(item(ERROR), &format!("The brands could not be saved: {e}"));
+                    error(&format!("The brands could not be saved: {e}"));
                 }
             }
         }
         REFRESH => {
             let Some(url) = website() else { return };
             if !net::allowed(&url) {
-                return set_text(item(ERROR), "Writer reads websites over https only.");
+                return error("Writer reads websites over https only.");
             }
             set_text(item(REFRESH), "Refreshing...");
-            set_text(item(ERROR), "");
+            error("");
             update_refresh();
             let window = WINDOW.load(Ordering::Relaxed) as usize;
             net::thread(move || {
@@ -355,22 +391,28 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_MOUSEWHEEL => scroll(w, SCROLLED.load(Ordering::Relaxed) - ((wp >> 16) as i16 as i32) * scale(48) / 120),
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
+        WM_ACTIVATE => {
+            if wp & 0xFFFF != 0 {
+                app::reload_brands();
+            }
+            if !keep_focus(w, wp) {
+                return DefWindowProcW(w, m, wp, lp);
+            }
+        }
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(lp as H) as u16;
             let dc = wp as H;
-            SetBkMode(dc, 1);
+            let brush = label_colours(dc);
             if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
-                return swatch(
-                    n,
-                    rgb(&text_of(item(FIELDS[2 + n]))).map(|c| c.0 as u32 | (c.1 as u32) << 8 | (c.2 as u32) << 16),
-                );
+                return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
             }
-            if id == ERROR && text_of(lp as H) != HINT {
+            // Errors in red, but not in a contrast theme (whose window is not white): its colours are the user's.
+            if id == ERROR && text_of(lp as H) != HINT && GetSysColor(COLOR_WINDOW) == 0xFF_FFFF {
                 SetTextColor(dc, 0x0000C0);
             }
-            return GetSysColorBrush(COLOR_WINDOW) as isize;
+            return brush;
         }
-        WM_CTLCOLORBTN => return GetSysColorBrush(COLOR_WINDOW) as isize,
+        WM_CTLCOLORBTN => return label_colours(wp as H),
         WM_COLOURS => {
             let found = *alloc::boxed::Box::from_raw(lp as *mut Colours);
             match found {
@@ -379,16 +421,19 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
                         set_text(item(FIELDS[2 + n]), value);
                     }
                 }
-                Err(e) => set_text(item(ERROR), &e),
+                Err(e) => error(&e),
             }
-            set_text(item(REFRESH), "Refresh Colours from Website");
+            set_text(item(REFRESH), "Refresh Colo&urs from Website");
             update_refresh();
         }
         WM_STATUS => {
             let status = *alloc::boxed::Box::from_raw(lp as *mut String);
-            set_text(item(HAVEN), &status);
+            app::announce(item(HAVEN), &status);
         }
         WM_DESTROY => {
+            for line in [HAVEN, ERROR] {
+                app::live_region(item(line), false);
+            }
             WINDOW.store(null_mut(), Ordering::Relaxed);
             net::discard::<Colours>(w, WM_COLOURS);
             net::discard::<String>(w, WM_STATUS);

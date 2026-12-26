@@ -132,34 +132,25 @@ pub fn run() -> u32 {
     }
     page::load_fonts();
     load_brands();
-    let class = wide("SlyyWriter");
-    register(&class, window_proc, 0x8); // CS_DBLCLKS: double-clicking the splitter splits 50/50
+    register(&wide("SlyyWriter"), window_proc, 0x8); // CS_DBLCLKS: double-clicking the splitter splits 50/50
     register(&wide(settings::CLASS), settings::settings_proc, 0);
     register(&wide(assist::CLASS), assist::assist_proc, 0);
     let style = WS_OVERLAPPEDWINDOW | 0x0200_0000; // WS_CLIPCHILDREN
-    let title = wide("Slyy Writer");
-    let (x, w) = (CW_USEDEFAULT, CW_USEDEFAULT);
-    let window = unsafe {
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            style,
-            x,
-            x,
-            w,
-            w,
-            null_mut(),
-            menu(),
-            instance(),
-            null_mut(),
-        )
-    };
+    let at = (CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT);
+    let window = new_window(0, "SlyyWriter", "Slyy Writer", style, at, null_mut(), menu());
     if window.is_null() {
         return 1;
     }
-    let (sx, sy) = (scale(1100), scale(720));
-    unsafe { SetWindowPos(window, null_mut(), 0, 0, sx, sy, 0x2 | 0x4) }; // SWP_NOMOVE | SWP_NOZORDER
+    // The designed size, but no bigger than the screen it opens on, and all of the window on that screen.
+    let (mut r, mut screen) = (Rect::default(), MonitorInfo { size: 40, ..Default::default() });
+    unsafe {
+        GetWindowRect(window, &mut r);
+        GetMonitorInfoW(MonitorFromWindow(window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
+    }
+    let work = screen.work;
+    let (sx, sy) = (scale(1100).min(work.right - work.left), scale(720).min(work.bottom - work.top));
+    let (x, y) = (r.left.min(work.right - sx).max(work.left), r.top.min(work.bottom - sy).max(work.top));
+    unsafe { SetWindowPos(window, null_mut(), x, y, sx, sy, 0x4) }; // SWP_NOZORDER
     file::start();
     unsafe { ShowWindow(window, 1) };
     file::offer_recovery(window);
@@ -191,7 +182,7 @@ fn message_loop() -> u32 {
     while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
         let root = unsafe { GetAncestor(msg.hwnd, 2) }; // GA_ROOT
         if root == a.window.get() {
-            if unsafe { TranslateAcceleratorW(root, table, &msg) } != 0 {
+            if unsafe { TranslateAcceleratorW(root, table, &msg) } != 0 || toolbar_tab(&msg) {
                 continue;
             }
         } else if !root.is_null() && (tab_out(root, &msg) || unsafe { IsDialogMessageW(root, &msg) } != 0) {
@@ -219,6 +210,18 @@ fn tab_out(root: H, msg: &Msg) -> bool {
     let next = unsafe { GetNextDlgTabItem(root, msg.hwnd, (GetKeyState(0x10) < 0) as i32) }; // VK_SHIFT
     unsafe { SetFocus(next) };
     send(next, EM_SETSEL, 0, -1);
+    true
+}
+
+/// Tab and Shift+Tab move between the toolbar's controls, the editor and the preview, as in a dialog. The editor
+/// keeps Tab for itself (F6 leaves it).
+fn toolbar_tab(msg: &Msg) -> bool {
+    let a = app();
+    let tab = msg.message == WM_KEYDOWN && msg.wp == 9 && unsafe { GetKeyState(0x11) } >= 0; // VK_TAB, VK_CONTROL
+    if !tab || ![a.brands.get(), a.apply.get(), a.export.get(), a.preview.get()].contains(&msg.hwnd) {
+        return false;
+    }
+    unsafe { SetFocus(GetNextDlgTabItem(a.window.get(), msg.hwnd, (GetKeyState(0x10) < 0) as i32)) }; // VK_SHIFT
     true
 }
 
@@ -280,28 +283,14 @@ fn menu() -> H {
         ],
     );
     app().edit_menu.set(edit);
-    popup("&Haven", &[(REVISE, "&Revise with Haven...\tCtrl+Shift+H")]);
+    popup("Ha&ven", &[(REVISE, "&Revise with Haven...\tCtrl+Shift+H")]);
     popup("&Help", &[(ABOUT, "&About Slyy Writer")]);
     bar
 }
 
 fn child(class: &str, text: &str, style: u32, id: u16) -> H {
-    let w = unsafe {
-        CreateWindowExW(
-            0,
-            wide(class).as_ptr(),
-            wide(text).as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
-            0,
-            0,
-            0,
-            0,
-            app().window.get(),
-            id as usize as H,
-            instance(),
-            null_mut(),
-        )
-    };
+    let w =
+        new_window(0, class, text, WS_CHILD | WS_VISIBLE | style, (0, 0, 0, 0), app().window.get(), id as usize as H);
     send(w, WM_SETFONT, app().font.get() as usize, 0);
     w
 }
@@ -312,7 +301,7 @@ fn create(window: H) {
     a.dpi.set(unsafe { GetDpiForWindow(window) });
     a.font.set(ui_font(a.dpi.get(), 0));
     // Names for screen readers: a control's name is the label before it.
-    a.label.set(child("STATIC", "Brand", 0, 0));
+    a.label.set(child("STATIC", "Brand", SS_CENTERIMAGE, 0));
     a.brands.set(child("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, BRANDS));
     a.apply.set(child("BUTTON", "Apply branding", BS_AUTOCHECKBOX | WS_TABSTOP, APPLY));
     a.export.set(child("BUTTON", "Export PDF", BS_PUSHBUTTON | WS_TABSTOP, EXPORT));
@@ -360,6 +349,38 @@ fn create(window: H) {
     fill_brands();
 }
 
+/// Screen readers read a live line (a status) out when its text changes: UIA's LiveSetting, polite, set on the
+/// control through oleacc's IAccPropServices. `on` false takes it off again, before the control goes.
+pub fn live_region(control: H, on: bool) {
+    #[repr(C)]
+    struct Variant(u64, u64, u64); // VARIANT: the type (3, VT_I4), then the value
+    const CLSID: Guid = Guid(0xb5f8350b, 0x0548, 0x48b1, [0xa6, 0xee, 0x88, 0xbd, 0x00, 0xb4, 0xa5, 0xe7]);
+    const IID: Guid = Guid(0x6e26e776, 0x04f0, 0x495d, [0x80, 0xe4, 0x33, 0x30, 0x35, 0x2e, 0x31, 0x69]);
+    const LIVE: Guid = Guid(0xc12bcd8e, 0x2a8e, 0x4950, [0x8a, 0xe7, 0x36, 0x25, 0x11, 0x1d, 0x58, 0xeb]);
+    let mut p = null_mut();
+    if unsafe { CoCreateInstance(&CLSID, null_mut(), 1, &IID, &mut p) } < 0 {
+        return;
+    }
+    // SetHwndProp and ClearHwndProps, for the control itself (OBJID_CLIENT -4, CHILDID_SELF 0).
+    unsafe {
+        if on {
+            let set: unsafe extern "system" fn(H, H, i32, i32, Guid, Variant) -> i32 = com(p, 6);
+            set(p, control, -4, 0, LIVE, Variant(3, 1, 0));
+        } else {
+            let clear: unsafe extern "system" fn(H, H, i32, i32, *const Guid, i32) -> i32 = com(p, 9);
+            clear(p, control, -4, 0, &LIVE, 1);
+        }
+        let release: unsafe extern "system" fn(H) -> u32 = com(p, 2);
+        release(p);
+    }
+}
+
+/// New text for a live line, which screen readers then read out (EVENT_OBJECT_LIVEREGIONCHANGED).
+pub fn announce(control: H, text: &str) {
+    set_text(control, text);
+    unsafe { NotifyWinEvent(0x8019, control, -4, 0) };
+}
+
 /// A COM method: the `index`th entry of the object's vtable.
 pub unsafe fn com<F: Copy>(object: H, index: usize) -> F {
     let table = *(object as *const *const usize);
@@ -395,16 +416,22 @@ fn layout() {
         unsafe { ShowWindow(w, has_brands as i32 * 5) };
     }
     let place = |w: H, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(w, x, y, cx, cy, 1) };
-    place(a.label.get(), scale(10), scale(12), scale(44), scale(20));
-    place(a.brands.get(), scale(56), scale(7), scale(200), scale(300));
-    place(a.apply.get(), scale(268), scale(10), scale(140), scale(22));
-    place(a.export.get(), width - scale(118), scale(6), scale(110), scale(28));
+    // On the bar's middle line. A drop-down list is as tall as its font makes it; its label and the box beside it
+    // take its height, so their text lines up with the brand's name.
+    let mut list = Rect::default();
+    unsafe { GetWindowRect(a.brands.get(), &mut list) };
+    let (cy, mid) = (list.bottom - list.top, bar / 2);
+    place(a.label.get(), scale(10), mid - cy / 2, scale(44), cy);
+    place(a.brands.get(), scale(56), mid - cy / 2, scale(200), scale(300));
+    place(a.apply.get(), scale(268), mid - cy / 2, scale(140), cy);
+    place(a.export.get(), width - scale(118), mid - scale(14), scale(110), scale(28));
     let free = (width - gap).max(0);
     let left = ((free as f32 * a.ratio.get()) as i32)
         .clamp(scale(280).min(free), (free - scale(320)).max(scale(280)).min(free));
     place(a.editor.get(), 0, bar + 1, left, height - bar - 1);
     place(a.preview.get(), left + gap, bar + 1, width - left - gap, height - bar - 1);
-    inset(a.editor.get(), scale(8), scale(10));
+    // As NSTextView on macOS: an inset of 8 and the text container's 5 beside the text, 10 above it.
+    inset(a.editor.get(), scale(13), scale(10));
     inset(a.preview.get(), scale(36), scale(28));
     unsafe { InvalidateRect(a.window.get(), null(), 1) };
 }
@@ -476,6 +503,15 @@ pub fn load_brands() -> bool {
     let text = file::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     *a.store.borrow_mut() = BrandStore::parse(&text);
     true
+}
+
+/// brands.json again if another window saved it: the brand menu, the page and an open Settings follow.
+pub fn reload_brands() {
+    if load_brands() {
+        fill_brands();
+        changed_look();
+        settings::listed();
+    }
 }
 
 /// Writes brands.json (atomically) and shows the brands again.
@@ -559,8 +595,7 @@ fn mark_colours() -> (u32, u32, u32) {
     let (p, s) = (readable(primary, dark), readable(secondary, dark));
     let mix = |c: u8, b: u8| (b as f32 * 0.88 + c as f32 * 0.12) as u32;
     let tint = mix(p.0, bg.0) | mix(p.1, bg.1) << 8 | mix(p.2, bg.2) << 16;
-    let colour = |c: (u8, u8, u8)| c.0 as u32 | (c.1 as u32) << 8 | (c.2 as u32) << 16;
-    (colour(p), colour(s), tint)
+    (colorref(p), colorref(s), tint)
 }
 
 /// Colours the whole text again (marks span lines, as code fences do), outside undo, keeping selection and scroll.
@@ -731,8 +766,13 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         WM_DPICHANGED => {
             a.dpi.set((wp & 0xFFFF) as u32);
             let old = a.font.replace(ui_font(a.dpi.get(), 0));
-            for c in [a.label.get(), a.brands.get(), a.apply.get(), a.export.get()] {
-                send(c, WM_SETFONT, a.font.get() as usize, 1);
+            // Every label and button has the new font before the old one goes; the panes keep their own.
+            let mut c = GetWindow(w, 5); // GW_CHILD
+            while !c.is_null() {
+                if c != a.editor.get() && c != a.preview.get() {
+                    send(c, WM_SETFONT, a.font.get() as usize, 1);
+                }
+                c = GetWindow(c, 2); // GW_HWNDNEXT
             }
             DeleteObject(old);
             let r = &*(lp as *const Rect);
@@ -819,9 +859,13 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             KillTimer(w, LAYOUT_TIMER);
             page::relayout();
         }
-        WM_ACTIVATE if wp & 0xFFFF != 0 && load_brands() => {
-            fill_brands();
-            changed_look();
+        WM_ACTIVATE => {
+            if wp & 0xFFFF != 0 {
+                reload_brands();
+            }
+            if !keep_focus(w, wp) {
+                return DefWindowProcW(w, m, wp, lp);
+            }
         }
         WM_SETFOCUS => {
             SetFocus(a.editor.get());
@@ -832,7 +876,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             DragFinish(wp as H);
             file::show(&narrow(&buf));
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return GetSysColorBrush(COLOR_WINDOW) as isize,
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H),
         WM_PICTURE => {
             let picture = Box::from_raw(lp as *mut (String, Option<Vec<u8>>));
             net::arrived(*picture);

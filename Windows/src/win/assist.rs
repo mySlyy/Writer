@@ -3,7 +3,7 @@
 //! back. Writer holds no model credentials and calls no provider. Nothing changes until the user picks Replace,
 //! which is one undoable edit. Without Haven, Writer works as before and says why it can't revise.
 
-use super::app::{app, editor_text, instance, scale, VERSION};
+use super::app::{announce, app, editor_text, live_region, scale, VERSION};
 use super::{file, net, sys::*};
 use alloc::{
     boxed::Box,
@@ -75,22 +75,8 @@ pub fn show() {
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, GetDpiForWindow(app().window.get()));
         let mut main = Rect::default();
         GetWindowRect(app().window.get(), &mut main);
-        let (x, y) = (main.left + scale(60), main.top + scale(60));
-        let (class, title) = (wide(CLASS), wide("Revise with Haven"));
-        let w = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            style,
-            x,
-            y,
-            r.right - r.left,
-            r.bottom - r.top,
-            app().window.get(),
-            null_mut(),
-            instance(),
-            null_mut(),
-        );
+        let at = (main.left + scale(60), main.top + scale(60), r.right - r.left, r.bottom - r.top);
+        let w = new_window(0, CLASS, "Revise with Haven", style, at, app().window.get(), null_mut());
         ShowWindow(w, 1);
     }
 }
@@ -104,38 +90,28 @@ fn create(w: H) {
     let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, 0);
     let add = |class: &str, text: &str, style: u32, id: u16| {
         let ex = if class == "EDIT" { WS_EX_CLIENTEDGE } else { 0 };
-        let c = unsafe {
-            CreateWindowExW(
-                ex,
-                wide(class).as_ptr(),
-                wide(text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | style,
-                0,
-                0,
-                0,
-                0,
-                w,
-                id as usize as H,
-                instance(),
-                null_mut(),
-            )
-        };
+        let c = new_window(ex, class, text, WS_CHILD | WS_VISIBLE | style, (0, 0, 0, 0), w, id as usize as H);
         send(c, WM_SETFONT, font as usize, 0);
     };
     let whole = job().is_some_and(|j| j.range.min == 0 && j.range.max as usize == editor_text().len());
     let what = if whole { "the whole document" } else { "the selected text" };
-    add("STATIC", &format!("What should change in {what}?"), 0, 0);
+    add("STATIC", &format!("&What should change in {what}?"), 0, 0);
     add("EDIT", "", ES_AUTOHSCROLL | WS_TABSTOP, INSTRUCTION);
-    add("BUTTON", "Revise", BS_DEFPUSHBUTTON | WS_TABSTOP, REVISE);
-    add("BUTTON", "Close", WS_TABSTOP, STOP);
+    add("BUTTON", "&Revise", BS_DEFPUSHBUTTON | WS_TABSTOP, REVISE);
     add(
         "STATIC",
         "Runs on Slyy Haven with the model your company set up. Nothing changes until you choose Replace.",
-        0,
+        SS_NOPREFIX, // Haven's messages are shown as they are, an & included
         STATUS,
     );
+    // A label of no size names the box for screen readers; without it, it takes the changing status line's text.
+    add("STATIC", "Revision", 0, 0);
     add("EDIT", "", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, RESULT);
-    add("BUTTON", "Replace", WS_TABSTOP, REPLACE);
+    add("BUTTON", "Re&place", WS_TABSTOP, REPLACE);
+    // Last in the Tab order, as it is last on screen.
+    add("BUTTON", "Close", WS_TABSTOP, STOP);
+    send(item(RESULT), EM_SETLIMITTEXT, 0, 0); // the whole revision, past an edit's usual 32K characters
+    live_region(item(STATUS), true);
     unsafe {
         EnableWindow(item(REPLACE), 0);
         SetFocus(item(INSTRUCTION));
@@ -158,14 +134,21 @@ fn layout(w: H) {
 }
 
 fn show_status(text: &str) {
-    set_text(item(STATUS), text);
+    announce(item(STATUS), text);
 }
 
 fn start() {
     let Some(j) = job() else { return };
+    if j.busy {
+        return; // Enter again while Haven works: the status line already says what is happening
+    }
     let instruction = text_of(item(INSTRUCTION));
-    if j.busy || instruction.trim().is_empty() {
+    if instruction.trim().is_empty() {
         return show_status("Type what should change, for example: Make it shorter and friendlier.");
+    }
+    // Haven gets the text as it is now, never what was deleted after this window opened.
+    if file::editor_slice(j.range.min as usize, j.range.max as usize) != j.original {
+        return show_status("The document changed since this window opened. Close it and choose Revise again.");
     }
     if j.original.len() > haven::MAX_DOCUMENT {
         return show_status("This text is too long to revise in one go. Select a part of it.");
@@ -175,6 +158,10 @@ fn start() {
     set_text(item(RESULT), "");
     set_text(item(STOP), "Stop");
     unsafe {
+        // The keys go to Stop rather than to a button that is about to be switched off.
+        if [item(REVISE), item(REPLACE)].contains(&GetFocus()) {
+            SetFocus(item(STOP));
+        }
         EnableWindow(item(REPLACE), 0);
         EnableWindow(item(REVISE), 0);
     }
@@ -185,6 +172,7 @@ fn start() {
         let outcome = revise(&text, &instruction, &stop, &tell);
         tell(match outcome {
             Ok(finish) => Update::Done(finish),
+            Err(e) if e == STOPPED => Update::Done(Some("cancelled".into())),
             Err(e) => Update::Failed(e),
         });
     });
@@ -197,7 +185,8 @@ fn update(u: Update) {
         Update::Text(t) => {
             j.answer.push_str(&t);
             let result = item(RESULT);
-            send(result, EM_SETSEL, usize::MAX >> 1, isize::MAX >> 1);
+            let end = unsafe { GetWindowTextLengthW(result) } as usize;
+            send(result, EM_SETSEL, end, end as isize);
             send(result, EM_REPLACESEL, 0, wide(&t.replace('\n', "\r\n")).as_ptr() as isize);
         }
         Update::Done(finish) => {
@@ -224,6 +213,10 @@ fn finished(usable: bool) {
     unsafe {
         EnableWindow(item(REPLACE), usable as i32);
         EnableWindow(item(REVISE), 1);
+        // From Stop, where the keys went when the revision began, to the revision: Tab goes on to Replace.
+        if usable && GetFocus() == item(STOP) {
+            SetFocus(item(RESULT));
+        }
     }
 }
 
@@ -256,9 +249,21 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
             },
             _ => {}
         },
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return GetSysColorBrush(COLOR_WINDOW) as isize,
+        WM_ACTIVATE => {
+            if !keep_focus(w, wp) {
+                return DefWindowProcW(w, m, wp, lp);
+            }
+        }
+        WM_GETMINMAXINFO => {
+            let info = lp as *mut [i32; 10];
+            (*info)[6] = scale(440);
+            (*info)[7] = scale(320);
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H),
         WM_UPDATE => update(*Box::from_raw(lp as *mut Update)),
         WM_DESTROY => {
+            live_region(item(STATUS), false);
+            DeleteObject(send(item(STATUS), WM_GETFONT, 0, 0) as H); // made for this window in create()
             WINDOW.store(null_mut(), Ordering::Relaxed);
             net::discard::<Update>(w, WM_UPDATE);
             let j = JOB.swap(null_mut(), Ordering::Relaxed);
@@ -435,21 +440,23 @@ impl Pipe {
         }
     }
 
-    /// The answer to request `id` (notifications before it are passed to `other`).
-    fn answer(&mut self, id: i64, other: &mut Vec<Event>, poll: &mut dyn FnMut(&Pipe) -> bool) -> Result<Json, String> {
+    /// The answer to request `id` (notifications before it are passed to `other`). Stop ends the wait at once,
+    /// with the error STOPPED: a Haven that never answers does not keep the window busy.
+    fn answer(&mut self, id: i64, other: &mut Vec<Event>, stopped: &dyn Fn() -> bool) -> Result<Json, String> {
         loop {
-            match self.next(poll)? {
+            match self.next(&mut |_| stopped())? {
                 Event::Reply(n, reply) if n == id => {
                     return reply.map_err(|(code, message)| haven::explain(code, &message))
                 }
+                Event::Other if stopped() => return Err(STOPPED.into()),
                 e => other.push(e),
             }
         }
     }
 
-    fn hello(&mut self) -> Result<Json, String> {
+    fn hello(&mut self, stopped: &dyn Fn() -> bool) -> Result<Json, String> {
         self.send(1, "haven/initialize", haven::initialize(VERSION))?;
-        let hello = self.answer(1, &mut Vec::new(), &mut |_| false)?;
+        let hello = self.answer(1, &mut Vec::new(), stopped)?;
         match hello.get("protocol").and_then(Json::str) {
             Some(protocol) if haven::compatible(protocol) => Ok(hello),
             _ => Err(haven::explain(-32001, "")),
@@ -463,7 +470,7 @@ pub fn status() -> String {
         Ok(p) => p,
         Err(e) => return format!("Not connected: {e}"),
     };
-    match pipe.hello() {
+    match pipe.hello(&|| false) {
         Ok(hello) => {
             let server = hello.get("server");
             let name = server.and_then(|s| s.get("name")).and_then(Json::str).unwrap_or("Haven");
@@ -475,14 +482,22 @@ pub fn status() -> String {
     }
 }
 
+/// How a wait for Haven ends when the user presses Stop.
+const STOPPED: &str = "stopped";
+
 /// The worker: hello, the grant (waiting for the user's decision in Haven), then the streamed revision.
 fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update)) -> Result<Option<String>, String> {
+    let stopped = || stop.load(Ordering::Relaxed);
     let mut pipe = Pipe::connect()?;
-    pipe.hello()?;
+    pipe.hello(&stopped)?;
     let mut early = Vec::new();
     pipe.send(2, "grants/request", haven::grant())?;
-    let grant = pipe.answer(2, &mut early, &mut |_| false)?;
-    if grant.get("status").and_then(Json::str) == Some("pending") {
+    let grant = pipe.answer(2, &mut early, &stopped)?;
+    let status = grant.get("status").and_then(Json::str);
+    if status != Some("granted") && status != Some("pending") {
+        return Err(haven::explain(-32003, ""));
+    }
+    if status == Some("pending") {
         let request = grant.get("request_id").and_then(Json::str).unwrap_or("").to_string();
         tell(Update::Status("Waiting for you to allow Writer in Slyy Haven...".into()));
         let allowed = loop {
@@ -502,34 +517,43 @@ fn revise(text: &str, instruction: &str, stop: &AtomicBool, tell: &dyn Fn(Update
             return Err(haven::explain(-32003, ""));
         }
     }
+    if stopped() {
+        return Err(STOPPED.into()); // Stop came with the grant: the text stays here
+    }
     tell(Update::Status("Writing...".into()));
     pipe.send(3, "chat/stream", haven::revise(text, instruction))?;
-    let reply = pipe.answer(3, &mut early, &mut |_| false)?;
+    // Stopped before Haven names the stream: closing the pipe is the only way left to tell it.
+    let reply = pipe.answer(3, &mut early, &stopped)?;
     let stream = reply.get("stream_id").and_then(Json::str).unwrap_or("").to_string();
-    // Stop sends chat/cancel once; Haven then finishes the stream with "cancelled".
-    let mut cancel_sent = false;
+    // Stop sends chat/cancel once. Haven then finishes the stream with "cancelled"; if it has not within a second
+    // or two (50 polls), Writer stops waiting for it.
+    let mut since_cancel: Option<u32> = None;
     let mut cancel = |p: &Pipe| {
-        if !cancel_sent && stop.load(Ordering::Relaxed) {
-            cancel_sent = true;
-            let _ = p.send(4, "chat/cancel", haven::cancel(&stream));
+        if !stop.load(Ordering::Relaxed) {
+            return false;
         }
-        false
+        let waited = since_cancel.get_or_insert_with(|| {
+            let _ = p.send(4, "chat/cancel", haven::cancel(&stream));
+            0
+        });
+        *waited += 20;
+        *waited > 1000
     };
     loop {
-        let event = if early.is_empty() { pipe.next(&mut cancel)? } else { early.remove(0) };
-        if let Event::Delta { stream: s, text, finish, error } = event {
-            if s != stream {
-                continue;
+        match if early.is_empty() { pipe.next(&mut cancel)? } else { early.remove(0) } {
+            Event::Delta { stream: s, text, finish, error } if s == stream => {
+                if !text.is_empty() {
+                    tell(Update::Text(text));
+                }
+                if let Some(finish) = finish {
+                    return match error {
+                        Some(e) if finish == "error" => Err(format!("The model could not finish: {e}")),
+                        _ => Ok(Some(finish)),
+                    };
+                }
             }
-            if !text.is_empty() {
-                tell(Update::Text(text));
-            }
-            if let Some(finish) = finish {
-                return match error {
-                    Some(e) if finish == "error" => Err(format!("The model could not finish: {e}")),
-                    _ => Ok(Some(finish)),
-                };
-            }
+            Event::Other if stop.load(Ordering::Relaxed) => return Err(STOPPED.into()),
+            _ => {}
         }
     }
 }
