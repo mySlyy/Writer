@@ -4,7 +4,7 @@
 use super::app::{app, brand, dpi, markdown, rich_text, scale};
 use super::file::{self, known, FOLDERID_DOWNLOADS};
 use super::{net, sys::*};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use writer::brand::{footer_html, header_html, Brand};
 use writer::rtf::{self, data_url, Look, Picture};
 
@@ -391,18 +391,36 @@ fn decorate(sheet: &Sheet, brand: Option<&Brand>, logo: Option<&[u8]>, page: usi
     }
 }
 
-/// The logo 26 pt high (at most 220 pt wide), 30 pt from the top; false when it can't be read.
+/// The logo 26 pt high (at most 220 pt wide), 30 pt from the top; false when it can't be drawn.
+///
+/// GDI+ scales it onto white in memory at the printer's resolution and GDI copies those pixels to the page as they
+/// are. GDI+ drawing on the printer itself scales by the screen's DPI in a DPI-aware app: at 125% the logo came out a
+/// quarter too big and was cut at its box.
 fn draw_logo(sheet: &Sheet, bytes: &[u8]) -> bool {
     net::with_image(bytes, |image, w, h| unsafe {
         let width = (w as f32 * 26.0 / h as f32).min(220.0);
         let height = width * h as f32 / w as f32;
         let (x, y) = sheet.at(SIDE as f32, 30.0);
         let (r, b) = sheet.at(SIDE as f32 + width, 30.0 + height);
+        let (w, h) = ((r - x).max(1), (b - y).max(1));
+        let mut pixels = vec![0u32; (w * h) as usize];
+        let mut bitmap = null_mut();
+        // PixelFormat32bppRGB, its rows top to bottom in `pixels`
+        if GdipCreateBitmapFromScan0(w, h, w * 4, 0x22009, pixels.as_mut_ptr().cast(), &mut bitmap) != 0 {
+            return false;
+        }
         let mut graphics = null_mut();
-        GdipCreateFromHDC(sheet.dc, &mut graphics);
-        GdipSetPageUnit(graphics, 2); // UnitPixel: a printer's default unit is 1/100 inch
-        GdipDrawImageRectI(graphics, image, x, y, r - x, b - y);
-        GdipDeleteGraphics(graphics);
+        let drawn = GdipGetImageGraphicsContext(bitmap, &mut graphics) == 0 && {
+            GdipSetInterpolationMode(graphics, 7); // HighQualityBicubic
+            GdipGraphicsClear(graphics, 0xFFFF_FFFF);
+            let done = GdipDrawImageRectI(graphics, image, 0, 0, w, h) == 0;
+            GdipDeleteGraphics(graphics);
+            done
+        };
+        GdipDisposeImage(bitmap);
+        let header = BitmapInfoHeader { size: 40, width: w, height: -h, planes: 1, bits: 32, ..core::mem::zeroed() };
+        // DIB_RGB_COLORS, SRCCOPY
+        drawn && StretchDIBits(sheet.dc, x, y, w, h, 0, 0, w, h, pixels.as_ptr().cast(), &header, 0, 0xCC_0020) != 0
     })
-    .is_some()
+    .unwrap_or(false)
 }
