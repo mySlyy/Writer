@@ -55,7 +55,7 @@ pub fn logo_colours(pixels: &[u32]) -> Vec<String> {
 /// Values with how often they occur, most frequent first, ties in value order.
 fn count<T: Ord + Clone>(values: impl Iterator<Item = T>) -> Vec<(T, usize)> {
     let mut all: Vec<T> = values.collect();
-    all.sort();
+    all.sort_unstable();
     let mut counts: Vec<(T, usize)> = Vec::new();
     for v in all {
         match counts.last_mut() {
@@ -199,19 +199,24 @@ pub fn ranked(text: &str) -> Vec<String> {
         let digits = b[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
         let word_end = b.get(i + 1 + digits).is_none_or(|c| !(c.is_ascii_alphanumeric() || *c == b'_'));
         if before_ok && word_end && (digits == 3 || digits == 6) {
-            let d = text[i + 1..i + 1 + digits].to_ascii_uppercase();
-            found.push(if digits == 3 { d.chars().flat_map(|c| [c, c]).collect() } else { d });
+            let v = u32::from_str_radix(&text[i + 1..i + 1 + digits], 16).unwrap_or(0);
+            if digits == 6 {
+                found.push(v);
+            } else {
+                // #ABC is #AABBCC: each digit doubled.
+                found.push((v >> 8) * 0x11_0000 + ((v >> 4) & 0xF) * 0x1100 + (v & 0xF) * 0x11);
+            }
         }
     }
     for (i, _) in text.match_indices("rgb") {
         let rest = &text[i + 3..];
         let rest = rest.strip_prefix('a').unwrap_or(rest);
         if let Some(c) = rest.strip_prefix('(').and_then(rgb_args) {
-            found.push(format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]));
+            found.push(c[0] << 16 | c[1] << 8 | c[2]);
         }
     }
     // The Swift lists the hex colours before the rgb() ones; counting makes the order irrelevant.
-    count(found.into_iter()).into_iter().map(|(c, _)| format!("#{c}")).collect()
+    count(found.into_iter()).into_iter().map(|(c, _)| format!("#{c:06X}")).collect()
 }
 
 /// "  1, 2  3 )": three numbers separated by spaces or commas, then ")".

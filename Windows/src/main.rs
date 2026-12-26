@@ -33,14 +33,6 @@ unsafe impl GlobalAlloc for Heap {
         }
     }
 
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
-        if l.align() > 16 {
-            null_mut()
-        } else {
-            HeapAlloc(GetProcessHeap(), 8, l.size())
-        }
-    }
-
     unsafe fn dealloc(&self, p: *mut u8, _: Layout) {
         HeapFree(GetProcessHeap(), 0, p);
     }

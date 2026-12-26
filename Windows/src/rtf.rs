@@ -30,6 +30,9 @@ pub struct Look {
 impl Look {
     /// The page's look: the brand's colours and fonts (only safe ones reach the RTF), else WriterKit's plain page.
     pub fn of(brand: Option<&Brand>, width: i32) -> Look {
+        // No brand: empty fields, so every value is the plain page's (Brand::new's ink is its #1A1A1A).
+        let none = Brand::new("", "", "", "");
+        let b = brand.unwrap_or(&none);
         let font = |name: &str, default: &str| {
             let name = safe_font(name);
             if name.is_empty() {
@@ -39,23 +42,13 @@ impl Look {
             }
         };
         let plain = (0x1A, 0x1A, 0x1A);
-        match brand {
-            Some(b) => Look {
-                ink: safe_colour(&b.ink, plain),
-                primary: safe_colour(&b.primary, plain),
-                secondary: safe_colour(&b.secondary, (0x0B, 0x57, 0xD0)),
-                body_font: font(&b.body_font, "Segoe UI"),
-                mono_font: font(&b.mono_font, "Consolas"),
-                width,
-            },
-            None => Look {
-                ink: plain,
-                primary: plain,
-                secondary: (0x0B, 0x57, 0xD0),
-                body_font: "Segoe UI".into(),
-                mono_font: "Consolas".into(),
-                width,
-            },
+        Look {
+            ink: safe_colour(&b.ink, plain),
+            primary: safe_colour(&b.primary, plain),
+            secondary: safe_colour(&b.secondary, (0x0B, 0x57, 0xD0)),
+            body_font: font(&b.body_font, "Segoe UI"),
+            mono_font: font(&b.mono_font, "Consolas"),
+            width,
         }
     }
 }
@@ -169,17 +162,15 @@ impl Picture {
 
 /// RTF for a whole page. `picture` gets an image's src and returns it when it can be shown.
 pub fn document(html: &str, look: &Look, picture: &mut dyn FnMut(&str) -> Option<Picture>) -> String {
-    let colour = |c: (u8, u8, u8)| format!("\\red{}\\green{}\\blue{};", c.0, c.1, c.2);
     let mut out = format!(
         "{{\\rtf1\\ansi\\deff0\\uc1{{\\fonttbl{{\\f0\\fnil {};}}{{\\f1\\fmodern {};}}{{\\f2\\fnil Segoe UI;}}}}",
         look.body_font, look.mono_font
     );
     out.push_str("{\\colortbl;");
-    for c in [look.ink, look.primary, look.secondary, (85, 85, 85), (244, 245, 246), (221, 221, 221)] {
-        out.push_str(&colour(c));
+    let fixed = [(85, 85, 85), (244, 245, 246), (221, 221, 221), (255, 255, 255), (102, 102, 102)];
+    for (r, g, b) in [look.ink, look.primary, look.secondary].into_iter().chain(fixed) {
+        out.push_str(&format!("\\red{r}\\green{g}\\blue{b};"));
     }
-    out.push_str(&colour((255, 255, 255)));
-    out.push_str(&colour((102, 102, 102)));
     out.push_str("}\\f0\\fs22\\cf1\n");
     let mut w = Writer {
         look,
@@ -263,13 +254,9 @@ impl<'a> Iterator for Tokens<'a> {
 /// An attribute's value (entities decoded), or "" when the tag doesn't have it.
 fn attr(attrs: &str, name: &str) -> String {
     let key = format!(" {name}=\"");
-    match attrs.find(&key) {
-        Some(at) => {
-            let v = &attrs[at + key.len()..];
-            unescape(&v[..v.find('"').unwrap_or(v.len())])
-        }
-        None => String::new(),
-    }
+    let Some(at) = attrs.find(&key) else { return String::new() };
+    let v = &attrs[at + key.len()..];
+    unescape(&v[..v.find('"').unwrap_or(v.len())])
 }
 
 fn unescape(s: &str) -> String {
@@ -365,7 +352,7 @@ impl<'a> Writer<'a> {
             runs.insert(runs.len() - 1, ' ');
             s.remove(0);
         }
-        self.runs().push_str(&s);
+        runs.push_str(&s);
     }
 
     /// The text of the open paragraph or table cell.
@@ -381,7 +368,7 @@ impl<'a> Writer<'a> {
         self.close();
         // A code block's row is indented for its list already.
         let indent = if self.pre { 0 } else { 600 * self.lists.len() as i32 };
-        self.gap = self.gap.max(margin);
+        self.margin(margin);
         // The space above a quote or a code block is outside its bar or shading, as on the macOS page, unless the
         // row goes on from one of the same kind.
         let frame = self.frame();
@@ -389,8 +376,7 @@ impl<'a> Writer<'a> {
             self.spacer();
         }
         let sb = core::mem::take(&mut self.gap);
-        let mut props = format!("\\sb{sb}\\sa0\\sl{}\\slmult0\\li{indent}", 17 * 20);
-        props.push_str(pard);
+        let props = format!("\\sb{sb}\\sa0\\sl{}\\slmult0\\li{indent}{pard}", 17 * 20);
         self.size = 22;
         let runs = String::from(match self.frame() {
             Frame::Quote => "\\cf4 ",
@@ -515,12 +501,10 @@ impl<'a> Writer<'a> {
                     _ if name == "div" => ["\\ql", "\\qc", "\\qr"][self.rows.last().map_or(0, Vec::len).min(2)],
                     _ => "\\ql",
                 };
-                if self.rows.is_empty() {
-                    self.rows.push(Vec::new());
-                }
                 let cell = Cell { header: name == "th", align, runs: String::new(), chars: 0 };
-                if let Some(row) = self.rows.last_mut() {
-                    row.push(cell);
+                match self.rows.last_mut() {
+                    Some(row) => row.push(cell),
+                    None => self.rows.push(Vec::from([cell])),
                 }
             }
             "header" => {
@@ -545,15 +529,14 @@ impl<'a> Writer<'a> {
                 let href = attr(attrs, "href");
                 let lower = href.to_ascii_lowercase();
                 let opens = ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p));
-                let mut s = String::new();
-                if opens {
-                    s.push_str("{\\field{\\*\\fldinst{HYPERLINK \"");
-                    escape(&href.replace('"', "%22"), &mut s);
-                    s.push_str("\"}}{\\fldrslt{");
-                }
-                s.push_str("{\\ul\\cf3 ");
-                self.runs().push_str(&s);
                 self.link = Some(opens);
+                let runs = self.runs();
+                if opens {
+                    runs.push_str("{\\field{\\*\\fldinst{HYPERLINK \"");
+                    escape(&href.replace('"', "%22"), runs);
+                    runs.push_str("\"}}{\\fldrslt{");
+                }
+                runs.push_str("{\\ul\\cf3 ");
             }
             "img" => self.image(attrs),
             "br" => self.runs().push_str("\\line "),
@@ -563,30 +546,24 @@ impl<'a> Writer<'a> {
 
     fn end(&mut self, name: &str) {
         let heading = name.len() == 2 && name.starts_with('h') && name != "hr";
+        // A block's end closes its open paragraph first, in the block's frame.
+        if heading || matches!(name, "p" | "li" | "ul" | "ol" | "blockquote" | "pre") {
+            self.close();
+        }
         match name {
-            "p" => {
-                self.close();
-                self.margin(225);
-            }
-            _ if heading => {
-                self.close();
-                self.margin(280);
-            }
-            "li" => self.close(),
+            "p" => self.margin(225),
+            _ if heading => self.margin(280),
             "ul" | "ol" => {
-                self.close();
                 self.lists.pop();
                 if self.lists.is_empty() {
                     self.margin(225);
                 }
             }
             "blockquote" => {
-                self.close();
                 self.quotes -= 1;
                 self.margin(225);
             }
             "pre" => {
-                self.close();
                 self.pre = false;
                 self.margin(225);
             }
@@ -595,11 +572,10 @@ impl<'a> Writer<'a> {
                 self.in_table = false;
             }
             "header" => {
-                let props = "\\sa150";
                 let runs = self.para.take().map(|p| p.1).unwrap_or_default();
                 self.out.push_str(&format!(
                     "\\trowd\\trgaph0\\clbrdrb\\brdrs\\brdrw30\\brdrcf2\\cellx{}\
-                     \\pard\\intbl{props}{PLAIN}{runs}\\cell\\row\n",
+                     \\pard\\intbl\\sa150{PLAIN}{runs}\\cell\\row\n",
                     self.look.width
                 ));
                 self.header = false;
@@ -630,8 +606,7 @@ impl<'a> Writer<'a> {
         match (self.picture)(&src) {
             Some(p) => {
                 let (w, h) = p.fit(self.header.then_some(36 * PX), width);
-                let pict = p.rtf(w, h);
-                self.runs().push_str(&pict);
+                self.runs().push_str(&p.rtf(w, h));
             }
             None => {
                 let mut s = String::from("{\\i\\cf8 ");

@@ -96,16 +96,14 @@ impl Brand {
     /// Keys sorted, as WriterKit's JSONEncoder writes them; optional ones left out when unset.
     pub fn to_json(&self) -> Json {
         let lines = |l: &[String]| Json::Arr(l.iter().map(|x| s(x)).collect());
-        let mut o = vec![("bodyFont", s(&self.body_font))];
+        let mut o = vec![("bodyFont", s(&self.body_font)), ("footerLines", lines(&self.footer_lines))];
         o.extend(self.footer_middle.as_ref().map(|l| ("footerMiddle", lines(l))));
         o.extend(self.footer_right.as_ref().map(|l| ("footerRight", lines(l))));
-        o.push(("footerLines", lines(&self.footer_lines)));
-        o.extend([("id", s(&self.id))]);
+        o.push(("id", s(&self.id)));
         o.extend(self.inactive.then_some(("inactive", Json::Bool(true))));
         o.extend([("ink", s(&self.ink)), ("logoURL", s(&self.logo_url)), ("monoFont", s(&self.mono_font))]);
         o.extend([("name", s(&self.name)), ("primary", s(&self.primary)), ("secondary", s(&self.secondary))]);
         o.push(("website", s(&self.website)));
-        o.sort_by(|a, b| a.0.cmp(b.0));
         Json::Obj(o.into_iter().map(|(k, v)| (String::from(k), v)).collect())
     }
 }

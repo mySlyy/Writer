@@ -639,6 +639,21 @@ pub fn new_window(ex: u32, class: &str, text: &str, style: u32, at: (i32, i32, i
     unsafe { CreateWindowExW(ex, class.as_ptr(), text.as_ptr(), style, x, y, cx, cy, parent, id, instance, null_mut()) }
 }
 
+/// A child control in `font`; edits and lists get the sunken border of a dialog's fields.
+pub fn control(parent: H, class: &str, text: &str, style: u32, id: u16, at: (i32, i32, i32, i32), font: H) -> H {
+    let ex = if class == "EDIT" || class == "LISTBOX" { WS_EX_CLIENTEDGE } else { 0 };
+    let c = new_window(ex, class, text, WS_CHILD | WS_VISIBLE | style, at, parent, id as usize as H);
+    send(c, WM_SETFONT, font as usize, 0);
+    c
+}
+
+/// A window's rectangle as `get` gives it: GetClientRect (from 0, 0) or GetWindowRect (on the screen).
+pub fn rect(w: H, get: unsafe extern "system" fn(H, *mut Rect) -> i32) -> Rect {
+    let mut r = Rect::default();
+    unsafe { get(w, &mut r) };
+    r
+}
+
 /// A colour as Windows takes it (COLORREF): red in the low byte.
 pub fn colorref((r, g, b): (u8, u8, u8)) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16

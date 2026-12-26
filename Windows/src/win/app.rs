@@ -90,10 +90,6 @@ pub fn scale(n: i32) -> i32 {
     n * dpi() / 96
 }
 
-pub fn instance() -> H {
-    unsafe { GetModuleHandleW(null()) }
-}
-
 pub fn run() -> u32 {
     let a = App {
         window: Cell::new(null_mut()),
@@ -142,11 +138,8 @@ pub fn run() -> u32 {
         return 1;
     }
     // The designed size, but no bigger than the screen it opens on, and all of the window on that screen.
-    let (mut r, mut screen) = (Rect::default(), MonitorInfo { size: 40, ..Default::default() });
-    unsafe {
-        GetWindowRect(window, &mut r);
-        GetMonitorInfoW(MonitorFromWindow(window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
-    }
+    let (r, mut screen) = (rect(window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
+    unsafe { GetMonitorInfoW(MonitorFromWindow(window, 2), &mut screen) }; // MONITOR_DEFAULTTONEAREST
     let work = screen.work;
     let (sx, sy) = (scale(1100).min(work.right - work.left), scale(720).min(work.bottom - work.top));
     let (x, y) = (r.left.min(work.right - sx).max(work.left), r.top.min(work.bottom - sy).max(work.top));
@@ -227,13 +220,14 @@ fn toolbar_tab(msg: &Msg) -> bool {
 
 /// Registers a window class with the app's icon (the system copies the name).
 fn register(name: &[u16], proc_: Proc, style: u32) {
+    let instance = unsafe { GetModuleHandleW(null()) };
     let class = WndClass {
         style,
         proc_,
         extra: [0, 0],
-        instance: instance(),
-        icon: unsafe { LoadIconW(instance(), core::ptr::without_provenance(1)) }, // MAKEINTRESOURCE(1)
-        cursor: unsafe { LoadCursorW(null_mut(), 32512 as *const u16) },          // IDC_ARROW
+        instance,
+        icon: unsafe { LoadIconW(instance, core::ptr::without_provenance(1)) }, // MAKEINTRESOURCE(1)
+        cursor: unsafe { LoadCursorW(null_mut(), 32512 as *const u16) },        // IDC_ARROW
         brush: (COLOR_WINDOW + 1) as H,
         menu: null(),
         name: name.as_ptr(),
@@ -289,10 +283,7 @@ fn menu() -> H {
 }
 
 fn child(class: &str, text: &str, style: u32, id: u16) -> H {
-    let w =
-        new_window(0, class, text, WS_CHILD | WS_VISIBLE | style, (0, 0, 0, 0), app().window.get(), id as usize as H);
-    send(w, WM_SETFONT, app().font.get() as usize, 0);
-    w
+    control(app().window.get(), class, text, style, id, (0, 0, 0, 0), app().font.get())
 }
 
 fn create(window: H) {
@@ -370,8 +361,7 @@ pub fn live_region(control: H, on: bool) {
             let clear: unsafe extern "system" fn(H, H, i32, i32, *const Guid, i32) -> i32 = com(p, 9);
             clear(p, control, -4, 0, &LIVE, 1);
         }
-        let release: unsafe extern "system" fn(H) -> u32 = com(p, 2);
-        release(p);
+        com::<unsafe extern "system" fn(H) -> u32>(p, 2)(p); // Release
     }
 }
 
@@ -408,8 +398,7 @@ pub fn ui_font(dpi: u32, weight: i32) -> H {
 /// Lays out the toolbar, the editor, the splitter and the preview.
 fn layout() {
     let a = app();
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(a.window.get(), &mut rc) };
+    let rc = rect(a.window.get(), GetClientRect);
     let (width, height, bar, gap) = (rc.right, rc.bottom, scale(40), scale(6));
     let has_brands = a.store.borrow().usable().next().is_some();
     for w in [a.label.get(), a.brands.get(), a.apply.get()] {
@@ -418,8 +407,7 @@ fn layout() {
     let place = |w: H, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(w, x, y, cx, cy, 1) };
     // On the bar's middle line. A drop-down list is as tall as its font makes it; its label and the box beside it
     // take its height, so their text lines up with the brand's name.
-    let mut list = Rect::default();
-    unsafe { GetWindowRect(a.brands.get(), &mut list) };
+    let list = rect(a.brands.get(), GetWindowRect);
     let (cy, mid) = (list.bottom - list.top, bar / 2);
     place(a.label.get(), scale(10), mid - cy / 2, scale(44), cy);
     place(a.brands.get(), scale(56), mid - cy / 2, scale(200), scale(300));
@@ -437,17 +425,15 @@ fn layout() {
 }
 
 fn inset(w: H, x: i32, y: i32) {
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(w, &mut rc) };
+    let rc = rect(w, GetClientRect);
     let r = Rect { left: x, top: y, right: (rc.right - x).max(x + 1), bottom: rc.bottom - y / 2 };
     send(w, EM_SETRECT, 0, &r as *const Rect as isize);
 }
 
 /// The splitter's left edge, from the editor's width.
 fn splitter() -> (i32, i32) {
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(app().editor.get(), &mut rc) };
-    (rc.right, rc.right + scale(6))
+    let right = rect(app().editor.get(), GetClientRect).right;
+    (right, right + scale(6))
 }
 
 fn on_splitter(lp: isize) -> bool {
@@ -606,19 +592,19 @@ pub fn recolour() {
     let found = marks(&text);
     let (primary, secondary, tint) = mark_colours();
     a.quiet.set(true);
-    let mut count = 0i32;
-    let tom = |index: usize, value: i32| unsafe {
+    // ITextDocument's Freeze (18) and Unfreeze (19), and Undo (22).
+    let freeze = |index: usize| unsafe {
         if !doc.is_null() {
-            com::<unsafe extern "system" fn(H, i32, *mut i32) -> i32>(doc, index)(doc, value, null_mut());
+            com::<unsafe extern "system" fn(H, *mut i32) -> i32>(doc, index)(doc, &mut 0);
         }
     };
-    unsafe {
+    let undo = |value: i32| unsafe {
         if !doc.is_null() {
-            com::<unsafe extern "system" fn(H, *mut i32) -> i32>(doc, 18)(doc, &mut count);
-            // Freeze
+            com::<unsafe extern "system" fn(H, i32, *mut i32) -> i32>(doc, 22)(doc, value, null_mut());
         }
-    }
-    tom(22, -9999995); // Undo(tomSuspend)
+    };
+    freeze(18);
+    undo(-9999995); // tomSuspend
     let (mut selection, mut scroll) = (Range::default(), [0i32; 2]);
     send(ed, EM_EXGETSEL, 0, &mut selection as *mut Range as isize);
     send(ed, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
@@ -647,13 +633,8 @@ pub fn recolour() {
     }
     send(ed, EM_EXSETSEL, 0, &selection as *const Range as isize);
     send(ed, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
-    tom(22, -9999994); // Undo(tomResume)
-    unsafe {
-        if !doc.is_null() {
-            com::<unsafe extern "system" fn(H, *mut i32) -> i32>(doc, 19)(doc, &mut count);
-            // Unfreeze
-        }
-    }
+    undo(-9999994); // tomResume
+    freeze(19);
     a.quiet.set(false);
 }
 
@@ -786,16 +767,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         WM_PAINT => {
             let mut ps = [0u8; 72];
             let dc = BeginPaint(w, &mut ps);
-            let mut rc = Rect::default();
-            GetClientRect(w, &mut rc);
-            let (from, to) = splitter();
+            let (rc, (from, to)) = (rect(w, GetClientRect), splitter());
             let line = Rect { left: 0, top: scale(40), right: rc.right, bottom: scale(40) + 1 };
+            let bar = Rect { left: from, top: scale(40), right: to, bottom: rc.bottom };
             FillRect(dc, &line, GetSysColorBrush(COLOR_BTNFACE));
-            FillRect(
-                dc,
-                &Rect { left: from, top: scale(40), right: to, bottom: rc.bottom },
-                GetSysColorBrush(COLOR_BTNFACE),
-            );
+            FillRect(dc, &bar, GetSysColorBrush(COLOR_BTNFACE));
             EndPaint(w, &ps);
         }
         WM_SETCURSOR if wp as H == w => {
@@ -813,10 +789,8 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             SetCapture(w);
         }
         WM_MOUSEMOVE if a.dragging.get() => {
-            let mut rc = Rect::default();
-            GetClientRect(w, &mut rc);
-            let x = (lp & 0xFFFF) as i16 as f32;
-            a.ratio.set((x / (rc.right - scale(6)).max(1) as f32).clamp(0.05, 0.95));
+            let (x, width) = ((lp & 0xFFFF) as i16 as f32, rect(w, GetClientRect).right);
+            a.ratio.set((x / (width - scale(6)).max(1) as f32).clamp(0.05, 0.95));
             layout();
         }
         WM_LBUTTONUP if a.dragging.get() => {
@@ -841,8 +815,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         WM_CONTEXTMENU if wp as H == a.editor.get() || wp as H == a.preview.get() => {
             let (mut x, mut y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16 & 0xFFFF) as i16 as i32);
             if lp == -1 {
-                let mut r = Rect::default();
-                GetWindowRect(wp as H, &mut r);
+                let r = rect(wp as H, GetWindowRect);
                 (x, y) = (r.left + scale(20), r.top + scale(20));
             }
             SetFocus(wp as H);
@@ -877,10 +850,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             file::show(&narrow(&buf));
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return label_colours(wp as H),
-        WM_PICTURE => {
-            let picture = Box::from_raw(lp as *mut (String, Option<Vec<u8>>));
-            net::arrived(*picture);
-        }
+        WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {
             if file::confirm_discard() {
                 DestroyWindow(w);
@@ -940,12 +910,9 @@ static EDITOR_CALLBACK: &OleCallback = &OLE_CALLBACK;
 unsafe extern "system" fn query_interface(this: H, iid: *const Guid, out: *mut H) -> i32 {
     // IUnknown {00000000-0000-0000-C000-000000000046} or IRichEditOleCallback {00020D03-0000-0000-C000-000000000046}
     let known = matches!(*iid, Guid(0 | 0x20D03, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]));
-    *out = if known { this } else { null_mut() };
-    if known {
-        0
-    } else {
-        E_NOINTERFACE
-    }
+    let (object, result) = if known { (this, 0) } else { (null_mut(), E_NOINTERFACE) };
+    *out = object;
+    result
 }
 
 unsafe extern "system" fn one(_: H) -> u32 {

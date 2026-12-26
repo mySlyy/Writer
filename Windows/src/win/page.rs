@@ -15,52 +15,38 @@ pub fn load_fonts() {
     let exe = narrow(&exe);
     let dir = exe.rsplit_once('\\').map_or("", |d| d.0);
     for folder in [format!("{dir}\\Fonts"), file::data_file("Fonts")] {
-        let mut found = [0u16; 296];
-        let h = unsafe { FindFirstFileW(wide(&format!("{folder}\\*")).as_ptr(), &mut found) };
-        if h == INVALID {
-            continue;
-        }
-        loop {
-            let name = narrow(&found[22..]);
+        for name in file::names(&format!("{folder}\\*")) {
             let lower = name.to_ascii_lowercase();
             if lower.ends_with(".ttf") || lower.ends_with(".otf") {
-                unsafe { AddFontResourceExW(wide(&format!("{folder}\\{name}")).as_ptr(), 0x10, null_mut()) };
                 // FR_PRIVATE
-            }
-            if unsafe { FindNextFileW(h, &mut found) } == 0 {
-                break;
+                unsafe { AddFontResourceExW(wide(&format!("{folder}\\{name}")).as_ptr(), 0x10, null_mut()) };
             }
         }
-        unsafe { FindClose(h) };
     }
 }
 
-/// A picture for the page: a data: URL, a file beside the document, or (once downloaded) one from the web. None
-/// when it is larger than the `left` bytes of the page's share (a file that large is not read).
-fn picture(src: &str, left: &mut usize) -> Option<Picture> {
+/// A picture's bytes: a data: URL, a file beside the document, or (once downloaded, never waited for) one from the
+/// web. None for a file larger than `left` bytes, which is not read.
+fn picture_bytes(src: &str, left: usize) -> Option<Vec<u8>> {
     let lower = src.to_ascii_lowercase();
-    let bytes = if lower.starts_with("data:") {
-        data_url(src)?
-    } else if lower.starts_with("http://") || lower.starts_with("https://") {
-        net::picture(src)?
-    } else {
-        let path = app().path.borrow().clone();
-        let dir = path.rsplit_once('\\').map(|d| d.0)?;
-        let file = rtf::picture_path(src, dir)?;
-        if file::stamp(&file)?[2] as usize > *left {
-            return None;
-        }
-        file::read(&file).ok()?
-    };
-    *left = left.checked_sub(bytes.len())?;
-    Picture::new(bytes)
+    if lower.starts_with("data:") {
+        return data_url(src);
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return net::picture(src);
+    }
+    let path = app().path.borrow().clone();
+    let dir = path.rsplit_once('\\').map(|d| d.0)?;
+    let file = rtf::picture_path(src, dir)?;
+    if file::stamp(&file)?[2] as usize > left {
+        return None;
+    }
+    file::read(&file).ok()
 }
 
 /// The preview's text width in twips at the window's DPI.
 fn preview_width() -> i32 {
-    let mut rc = Rect::default();
-    unsafe { GetClientRect(app().preview.get(), &mut rc) };
-    let px = (rc.right - 2 * scale(36) - scale(4)).max(scale(120));
+    let px = (rect(app().preview.get(), GetClientRect).right - 2 * scale(36) - scale(4)).max(scale(120));
     px * 1440 / dpi()
 }
 
@@ -74,9 +60,12 @@ fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
     if let (Some(b), true) = (brand, framed) {
         html += &footer_html(b);
     }
-    // At most 32 MB of pictures on the page, which its RTF holds twice over (as hex): the rest show their alt text.
-    let mut left = 32 << 20;
-    rtf::document(&html, &Look::of(brand, width), &mut |src: &str| picture(src, &mut left))
+    let mut left = PICTURES;
+    rtf::document(&html, &Look::of(brand, width), &mut |src: &str| {
+        let bytes = picture_bytes(src, left)?;
+        left = left.checked_sub(bytes.len())?;
+        Picture::new(bytes)
+    })
 }
 
 /// Lays the page out again, keeping the scroll position.
@@ -130,6 +119,8 @@ pub fn follow(range: Range) {
 
 // PDF: A4, as WriterKit's PDFExport: 56 pt side margins, 84 pt bands for header and footer.
 
+/// At most 32 MB of pictures on a page, which its RTF holds twice over (as hex): the rest show their alt text.
+const PICTURES: usize = 32 << 20;
 const SIDE: i32 = 56;
 const BAND: i32 = 84;
 const A4: (i32, i32) = (595, 842);
@@ -187,9 +178,7 @@ pub fn export() {
     let a = app();
     let title = file::title();
     let out = format!("{}\\{title}.pdf", known(&FOLDERID_DOWNLOADS, ""));
-    let fail = |why: &str| {
-        ask(a.window.get(), &format!("The PDF could not be made.\n\n{why}"), MB_OK | MB_ICONERROR);
-    };
+    let fail = |why: &str| file::problem(&format!("The PDF could not be made.\n\n{why}"));
     // Printed beside it first: an earlier export stays until the new one is complete, as on macOS.
     let temp_path = format!("{out}.{}.tmp", unsafe { GetCurrentProcessId() });
     let temp = wide(&temp_path);
@@ -254,7 +243,7 @@ pub fn export() {
         }
         starts.push(page_end(body, &story, start, fit));
     }
-    let logo = brand.as_ref().filter(|b| !b.logo_url.is_empty()).and_then(|b| logo_bytes(&b.logo_url));
+    let logo = brand.as_ref().filter(|b| !b.logo_url.is_empty()).and_then(|b| picture_bytes(&b.logo_url, PICTURES));
     let mut ok = unsafe { StartDocW(dc, &doc) } > 0;
     for (n, &start) in starts.iter().enumerate() {
         ok = ok && unsafe { StartPage(dc) } > 0;
@@ -366,28 +355,16 @@ fn repeat_header(body: H, story: &[u16], fr: &mut FormatRange, rc: Rect, start: 
     // A row is FFF9 CR, its cells (each ending in 07), FFFB CR; the rows of a table follow each other.
     let mut first = start as usize;
     while story.get(first) == Some(&0xFFF9) && first >= 2 && story[first - 2] == 0xFFFB {
-        match story[..first - 2].iter().rposition(|&c| c == 0xFFF9) {
-            Some(row) => first = row,
-            None => break,
-        }
+        let Some(row) = story[..first - 2].iter().rposition(|&c| c == 0xFFF9) else { break };
+        first = row;
     }
-    let end = story[first..].iter().position(|&c| c == 0xFFFB);
-    match end {
+    match story[first..].iter().position(|&c| c == 0xFFFB) {
         Some(end) if first < start as usize && keeps_with_next(body, story, first) => {
             let head = Range { min: first as i32, max: (first + end + 2) as i32 };
             lay_out(body, fr, rc, head, draw);
             fr.rc.bottom
         }
         _ => rc.top,
-    }
-}
-
-/// The logo as the preview shows it: never downloaded here, which would hold the window up to a minute.
-fn logo_bytes(url: &str) -> Option<Vec<u8>> {
-    if url.to_ascii_lowercase().starts_with("data:") {
-        data_url(url)
-    } else {
-        net::picture(url)
     }
 }
 
@@ -416,14 +393,12 @@ fn decorate(sheet: &Sheet, brand: Option<&Brand>, logo: Option<&[u8]>, page: usi
 
 /// The logo 26 pt high (at most 220 pt wide), 30 pt from the top; false when it can't be read.
 fn draw_logo(sheet: &Sheet, bytes: &[u8]) -> bool {
-    net::with_image(bytes, |image| unsafe {
-        let (mut w, mut h, mut graphics) = (0u32, 0u32, null_mut());
-        GdipGetImageWidth(image, &mut w);
-        GdipGetImageHeight(image, &mut h);
-        let width = (w as f32 * 26.0 / h.max(1) as f32).min(220.0);
-        let height = width * h as f32 / w.max(1) as f32;
+    net::with_image(bytes, |image, w, h| unsafe {
+        let width = (w as f32 * 26.0 / h as f32).min(220.0);
+        let height = width * h as f32 / w as f32;
         let (x, y) = sheet.at(SIDE as f32, 30.0);
         let (r, b) = sheet.at(SIDE as f32 + width, 30.0 + height);
+        let mut graphics = null_mut();
         GdipCreateFromHDC(sheet.dc, &mut graphics);
         GdipSetPageUnit(graphics, 2); // UnitPixel: a printer's default unit is 1/100 inch
         GdipDrawImageRectI(graphics, image, x, y, r - x, b - y);
