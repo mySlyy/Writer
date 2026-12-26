@@ -50,7 +50,7 @@ pub fn allowed(url: &str) -> bool {
 
 /// A GET of an allowed URL: the body of a 2xx answer of at most `limit` bytes, else None. WinHTTP follows
 /// redirects, but by default never from https to http, and plain http here is never redirected.
-pub fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
+fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
     if !allowed(url) {
         return None;
     }

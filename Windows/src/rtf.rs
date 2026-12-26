@@ -8,6 +8,9 @@ use alloc::{format, string::String, vec::Vec};
 
 /// Twips per CSS pixel (at 96 dpi).
 const PX: i32 = 15;
+/// The tallest a picture is shown: the PDF's text height (A4's 842 pt less two 84 pt bands). RichEdit squashes
+/// a picture over 32,767 twips high, and a taller one would not fit on a page.
+const PICTURE_HEIGHT: i32 = (842 - 2 * 84) * 20;
 
 /// Body text (15 px, ink): every paragraph and cell starts from it, as \\pard keeps the character formatting.
 const PLAIN: &str = "\\plain\\fs22\\cf1 ";
@@ -158,7 +161,7 @@ impl Picture {
         out + "}"
     }
 
-    /// Its size for `height` twips (and at most `max_width`), or its own size within `max_width`.
+    /// Its size for `height` twips (and at most `max_width`), or its own size within `max_width` and a page.
     pub fn fit(&self, height: Option<i32>, max_width: i32) -> (i32, i32) {
         let (w, h) = (self.width as i64, self.height as i64);
         let (mut tw, mut th) = match height {
@@ -168,6 +171,10 @@ impl Picture {
         if tw > max_width {
             th = (th as i64 * max_width as i64 / tw as i64) as i32;
             tw = max_width;
+        }
+        if th > PICTURE_HEIGHT {
+            tw = (tw as i64 * PICTURE_HEIGHT as i64 / th as i64) as i32;
+            th = PICTURE_HEIGHT;
         }
         (tw.max(1), th.max(1))
     }

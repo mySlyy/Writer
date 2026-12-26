@@ -34,6 +34,7 @@ const APPLY: u16 = 31;
 
 const RENDER_TIMER: usize = 1;
 const RECOVERY_TIMER: usize = 2;
+const LAYOUT_TIMER: usize = 3;
 /// A picture arrived from the web (lParam: Box<(String, Option<Vec<u8>>)>).
 pub const WM_PICTURE: u32 = WM_APP + 1;
 
@@ -67,6 +68,8 @@ pub struct App {
     /// Pictures from the web by URL: None while loading or when they could not be read.
     pub pictures: RefCell<Vec<(String, Option<Vec<u8>>)>>,
     tom: Cell<H>,
+    /// The preview's text width (twips) the page was last laid out at.
+    pub laid_out: Cell<i32>,
 }
 
 struct Global(UnsafeCell<Option<App>>);
@@ -114,6 +117,7 @@ pub fn run() -> u32 {
         branded: Cell::new(true),
         pictures: RefCell::new(Vec::new()),
         tom: Cell::new(null_mut()),
+        laid_out: Cell::new(0),
     };
     unsafe {
         *APP.0.get() = Some(a);
@@ -686,7 +690,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         WM_CREATE => create(w),
         WM_SIZE => {
             layout();
-            SetTimer(w, RENDER_TIMER, 150, null_mut());
+            SetTimer(w, LAYOUT_TIMER, 150, null_mut());
         }
         WM_DPICHANGED => {
             a.dpi.set((wp & 0xFFFF) as u32);
@@ -751,7 +755,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_NOTIFY => {
-            if (*(lp as *const NmHdr)).code == EN_LINK {
+            if core::ptr::read_unaligned(lp as *const NmHdr).code == EN_LINK {
                 let link = core::ptr::read_unaligned(lp as *const EnLink);
                 if link.msg == WM_LBUTTONUP {
                     page::follow(link.chrg);
@@ -774,6 +778,10 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             page::render();
         }
         WM_TIMER if wp == RECOVERY_TIMER => file::keep(),
+        WM_TIMER if wp == LAYOUT_TIMER => {
+            KillTimer(w, LAYOUT_TIMER);
+            page::relayout();
+        }
         WM_ACTIVATE if wp & 0xFFFF != 0 && load_brands() => {
             fill_brands();
             changed_look();

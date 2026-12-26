@@ -72,8 +72,9 @@ fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
 
 /// Lays the page out again, keeping the scroll position.
 pub fn render() {
-    let preview = app().preview.get();
-    let rtf = page_rtf(brand().as_ref(), preview_width(), true);
+    let (preview, width) = (app().preview.get(), preview_width());
+    app().laid_out.set(width);
+    let rtf = page_rtf(brand().as_ref(), width, true);
     let mut scroll = [0i32; 2];
     send(preview, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
     send(preview, WM_SETREDRAW, 0, 0);
@@ -81,6 +82,13 @@ pub fn render() {
     send(preview, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
     send(preview, WM_SETREDRAW, 1, 0);
     unsafe { InvalidateRect(preview, null(), 1) };
+}
+
+/// After a resize: the page again only if its width changed (a 1 MB document takes a second to lay out).
+pub fn relayout() {
+    if preview_width() != app().laid_out.get() {
+        render();
+    }
 }
 
 /// RTF into a RichEdit. Pictures only go into a control that is not read-only, so it is writable while loading.
@@ -215,7 +223,8 @@ pub fn export() {
     send(body, EM_SETEDITSTYLE, 0x20000, 0x20000);
     set_rtf(body, &page_rtf(brand.as_ref(), width, false));
     let name = wide(&title);
-    let doc = DocInfo { size: 40, name: name.as_ptr(), output: out_w.as_ptr(), datatype: null(), kind: 0 };
+    let size = core::mem::size_of::<DocInfo>() as i32;
+    let doc = DocInfo { size, name: name.as_ptr(), output: out_w.as_ptr(), datatype: null(), kind: 0 };
     let twips = |pt: i32, offset: i32, dpi: i32| pt * 20 - offset * 1440 / dpi;
     let mut fr = FormatRange {
         dc,
@@ -269,11 +278,12 @@ pub fn export() {
     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) };
 }
 
+/// The logo as the preview shows it: never downloaded here, which would hold the window up to a minute.
 fn logo_bytes(url: &str) -> Option<Vec<u8>> {
     if url.to_ascii_lowercase().starts_with("data:") {
         data_url(url)
     } else {
-        net::fetch(url, 8 << 20)
+        net::picture(url)
     }
 }
 
