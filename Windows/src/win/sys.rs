@@ -51,6 +51,27 @@ pub struct Rect {
 }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct MonitorInfo {
+    pub size: u32,
+    pub monitor: Rect,
+    pub work: Rect,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct ScrollInfo {
+    pub size: u32,
+    pub mask: u32,
+    pub min: i32,
+    pub max: i32,
+    pub page: u32,
+    pub pos: i32,
+    pub track: i32,
+}
+
+#[repr(C)]
 pub struct CharFormat {
     pub size: u32,
     pub mask: u32,
@@ -291,6 +312,11 @@ extern "system" {
     pub fn GetDlgItem(w: H, id: i32) -> H;
     pub fn GetDlgCtrlID(w: H) -> i32;
     pub fn AdjustWindowRectExForDpi(r: *mut Rect, style: u32, menu: i32, ex: u32, dpi: u32) -> i32;
+    pub fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+    pub fn MonitorFromWindow(w: H, flags: u32) -> H;
+    pub fn GetMonitorInfoW(monitor: H, info: *mut MonitorInfo) -> i32;
+    pub fn SetScrollInfo(w: H, bar: i32, info: *const ScrollInfo, redraw: i32) -> i32;
+    pub fn ScrollWindowEx(w: H, dx: i32, dy: i32, a: *const Rect, b: *const Rect, rgn: H, c: *mut Rect, f: u32) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -436,6 +462,8 @@ pub const WM_CONTEXTMENU: u32 = 0x007B;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_CTLCOLORBTN: u32 = 0x0135;
+pub const WM_VSCROLL: u32 = 0x0115;
+pub const WM_MOUSEWHEEL: u32 = 0x020A;
 pub const WM_CTLCOLORSTATIC: u32 = 0x0138;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;

@@ -4,7 +4,7 @@
 use super::app::{self, app, instance, scale};
 use super::{assist, file, net, sys::*};
 use alloc::{format, string::String, vec::Vec};
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use writer::brand::{new_id, rgb, Brand};
 
 const ASSOCIATE: u16 = 100;
@@ -28,6 +28,9 @@ const WM_STATUS: u32 = WM_APP + 3;
 type Colours = Result<[String; 3], String>;
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
+/// How far the form is scrolled, in pixels: only when the screen is shorter than the form (1080p at 150%).
+static SCROLLED: AtomicI32 = AtomicI32::new(0);
+const HEIGHT: i32 = 650;
 
 pub const CLASS: &str = "SlyyWriterSettings";
 
@@ -38,21 +41,32 @@ pub fn show() {
         return;
     }
     let (class, title) = (wide(CLASS), wide("Settings"));
-    let mut r = Rect { left: 0, top: 0, right: scale(720), bottom: scale(650) };
+    let mut r = Rect { left: 0, top: 0, right: scale(720), bottom: scale(HEIGHT) };
     let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
-        AdjustWindowRectExForDpi(&mut r, style, 0, 0, GetDpiForWindow(app().window.get()));
-        let mut main = Rect::default();
-        GetWindowRect(app().window.get(), &mut main);
+        let (main_window, dpi) = (app().window.get(), GetDpiForWindow(app().window.get()));
+        AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
+        // On the screen beside the main window; when it is too short, as tall as it is, and the form scrolls.
+        let (mut main, mut screen) = (Rect::default(), MonitorInfo { size: 40, ..Default::default() });
+        GetWindowRect(main_window, &mut main);
+        GetMonitorInfoW(MonitorFromWindow(main_window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
+        let work = screen.work;
+        let height = (r.bottom - r.top).min(work.bottom - work.top);
+        if height < r.bottom - r.top {
+            r.right += GetSystemMetricsForDpi(2, dpi); // SM_CXVSCROLL
+        }
+        let width = r.right - r.left;
+        let x = (main.left + scale(40)).min(work.right - width).max(work.left);
+        let y = (main.top + scale(40)).min(work.bottom - height).max(work.top);
         let w = CreateWindowExW(
             0,
             class.as_ptr(),
             title.as_ptr(),
             style,
-            main.left + scale(40),
-            main.top + scale(40),
-            r.right - r.left,
-            r.bottom - r.top,
+            x,
+            y,
+            width,
+            height,
             app().window.get(),
             null_mut(),
             instance(),
@@ -60,6 +74,15 @@ pub fn show() {
         );
         ShowWindow(w, 1);
     }
+}
+
+/// Scrolls the form to `to` pixels (kept within the bar's range) and its controls with it.
+fn scroll(w: H, to: i32) {
+    let bar = ScrollInfo { size: 28, mask: 4, pos: to, ..Default::default() }; // SIF_POS
+    let now = unsafe { SetScrollInfo(w, 1, &bar, 1) };
+    let before = SCROLLED.swap(now, Ordering::Relaxed);
+    unsafe { ScrollWindowEx(w, 0, before - now, null(), null(), null_mut(), null_mut(), 7) };
+    // children, redraw
 }
 
 fn item(id: u16) -> H {
@@ -84,33 +107,34 @@ fn add(w: H, class: &str, text: &str, style: u32, id: u16, (x, y, cx, cy): (i32,
             null_mut(),
         )
     };
-    send(c, WM_SETFONT, ui_font() as usize, 0);
+    send(c, WM_SETFONT, ui_font(false) as usize, 0);
     c
 }
 
-fn ui_font() -> H {
-    static FONT: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
-    let mut f = FONT.load(Ordering::Relaxed);
-    if f.is_null() {
-        let mut lf = [0u8; 92];
-        unsafe {
-            SystemParametersInfoForDpi(0x1F, 92, lf.as_mut_ptr().cast(), 0, GetDpiForWindow(app().window.get()));
-            f = CreateFontIndirectW(&lf);
-        }
-        FONT.store(f, Ordering::Relaxed);
+/// The settings' font (semibold for the section headings), made once at the main window's DPI.
+fn ui_font(heading: bool) -> H {
+    static FONTS: [AtomicPtr<core::ffi::c_void>; 2] = [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())];
+    let slot = &FONTS[heading as usize];
+    if slot.load(Ordering::Relaxed).is_null() {
+        let dpi = unsafe { GetDpiForWindow(app().window.get()) };
+        slot.store(app::ui_font(dpi, if heading { 600 } else { 0 }), Ordering::Relaxed);
     }
-    f
+    slot.load(Ordering::Relaxed)
+}
+
+fn heading(w: H, text: &str, rect: (i32, i32, i32, i32)) {
+    send(add(w, "STATIC", text, 0, 0, rect), WM_SETFONT, ui_font(true) as usize, 0);
 }
 
 fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
     let tab = WS_TABSTOP;
-    add(w, "STATIC", "General", 0, 0, (16, 12, 200, 20));
+    heading(w, "General", (16, 12, 200, 20));
     add(w, "STATIC", "Markdown files", 0, 0, (32, 42, 120, 20));
     add(w, "BUTTON", "Open .md Files with Slyy Writer", tab, ASSOCIATE, (160, 37, 260, 28));
     add(w, "STATIC", "Slyy Haven", 0, 0, (32, 76, 120, 20));
     add(w, "STATIC", "Checking...", 0, HAVEN, (160, 76, 540, 20));
-    add(w, "STATIC", "Brands", 0, 0, (16, 110, 200, 20));
+    heading(w, "Brands", (16, 110, 200, 20));
     add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 400));
     add(w, "BUTTON", "New Brand", tab, NEW, (16, 544, 190, 28));
     let labels =
@@ -283,7 +307,31 @@ fn command(id: u16, code: u32) {
 
 pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) -> isize {
     match m {
-        WM_CREATE => create(w),
+        WM_CREATE => {
+            create(w);
+            let mut rc = Rect::default();
+            GetClientRect(w, &mut rc);
+            SCROLLED.store(0, Ordering::Relaxed);
+            let bar =
+                ScrollInfo { size: 28, mask: 3, max: scale(HEIGHT) - 1, page: rc.bottom as u32, ..Default::default() };
+            SetScrollInfo(w, 1, &bar, 1); // SB_VERT, SIF_RANGE | SIF_PAGE: shown only when the form is taller
+        }
+        WM_VSCROLL => {
+            let (now, mut rc) = (SCROLLED.load(Ordering::Relaxed), Rect::default());
+            GetClientRect(w, &mut rc);
+            let to = match wp & 0xFFFF {
+                0 => now - scale(24),
+                1 => now + scale(24),
+                2 => now - rc.bottom,
+                3 => now + rc.bottom,
+                4 | 5 => (wp >> 16) as i32,
+                6 => 0,
+                7 => i32::MAX,
+                _ => now,
+            };
+            scroll(w, to);
+        }
+        WM_MOUSEWHEEL => scroll(w, SCROLLED.load(Ordering::Relaxed) - ((wp >> 16) as i16 as i32) * scale(48) / 120),
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(lp as H) as u16;

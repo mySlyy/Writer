@@ -287,7 +287,7 @@ fn create(window: H) {
     let a = app();
     a.window.set(window);
     a.dpi.set(unsafe { GetDpiForWindow(window) });
-    a.font.set(ui_font(a.dpi.get()));
+    a.font.set(ui_font(a.dpi.get(), 0));
     // Names for screen readers: a control's name is the label before it.
     a.label.set(child("STATIC", "Brand", 0, 0));
     a.brands.set(child("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, BRANDS));
@@ -348,10 +348,14 @@ pub fn char_format() -> CharFormat {
     cf
 }
 
-fn ui_font(dpi: u32) -> H {
+/// The system's UI font at `dpi`; `weight` 0 keeps its weight (600 is semibold, for headings).
+pub fn ui_font(dpi: u32, weight: i32) -> H {
     let mut lf = [0u8; 92];
     unsafe {
         SystemParametersInfoForDpi(0x1F, 92, lf.as_mut_ptr().cast(), 0, dpi); // SPI_GETICONTITLELOGFONT
+        if weight > 0 {
+            lf[16..20].copy_from_slice(&weight.to_le_bytes()); // LOGFONTW.lfWeight
+        }
         CreateFontIndirectW(&lf)
     }
 }
@@ -694,7 +698,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_DPICHANGED => {
             a.dpi.set((wp & 0xFFFF) as u32);
-            let old = a.font.replace(ui_font(a.dpi.get()));
+            let old = a.font.replace(ui_font(a.dpi.get(), 0));
             for c in [a.label.get(), a.brands.get(), a.apply.get(), a.export.get()] {
                 send(c, WM_SETFONT, a.font.get() as usize, 1);
             }
