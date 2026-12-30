@@ -48,8 +48,7 @@ public struct BrandStore {
 
     public init(file: URL) {
         self.file = file
-        let data = try? Data(contentsOf: file)
-        all = data.flatMap { try? JSONDecoder().decode([Brand].self, from: $0) } ?? []
+        all = (try? JSONDecoder().decode([Brand].self, from: Data(contentsOf: file))) ?? []
     }
 
     public var usable: [Brand] { all.filter { $0.inactive != true } }
@@ -62,11 +61,8 @@ public struct BrandStore {
 
     /// Adds or replaces a brand (by id) and writes the file.
     public mutating func save(_ brand: Brand) throws {
-        if let i = all.firstIndex(where: { $0.id == brand.id }) {
-            all[i] = brand
-        } else {
-            all.append(brand)
-        }
+        let i = all.firstIndex { $0.id == brand.id } ?? all.endIndex
+        all.replaceSubrange(i..<min(i + 1, all.endIndex), with: [brand])
         try write()
     }
 

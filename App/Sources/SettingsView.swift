@@ -77,9 +77,7 @@ private struct BrandSettings: View {
     private func copySelected() {
         var brand = draft ?? .template
         brand.id = UUID().uuidString
-        if draft != nil {
-            brand.name += " copy"
-        }
+        brand.name += draft == nil ? "" : " copy"
         library.save(brand)
         selection = brand.id
     }
