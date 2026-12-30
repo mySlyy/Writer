@@ -879,8 +879,8 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             SetFocus(a.editor.get());
         }
         WM_DROPFILES => {
-            let mut buf = [0u16; 1024];
-            DragQueryFileW(wp as H, 0, buf.as_mut_ptr(), 1024);
+            let mut buf = alloc::vec![0u16; file::LONGEST_PATH];
+            DragQueryFileW(wp as H, 0, buf.as_mut_ptr(), buf.len() as u32);
             DragFinish(wp as H);
             file::show(&narrow(&buf));
         }

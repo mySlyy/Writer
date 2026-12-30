@@ -60,6 +60,17 @@ def main(program: str, part: str) -> int:
                    "utf8 bom crlf.md": lambda t: b"\xef\xbb\xbf" + t.replace("\n", "\r\n").encode()}[name]
             check(f"{name} is saved as it was", path.read_bytes() == enc(seen + "x"), path.read_bytes())
             check(f"{name}: Writer closes without a question", a.close(CANCEL) == 0)
+        # A path longer than the 260 characters Windows once allowed, as in a company's synchronized folders.
+        # Windows allows it if its setting LongPathsEnabled is on, which this check cannot change.
+        path = documents.joinpath(*["Ein Ordner mit einem langen Namen"] * 10) / "note.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("one", "utf-8")
+        a = start(path)
+        check(f"a path of {len(str(path))} characters opens", a.text() == "one", a.text())
+        a.type("two")
+        a.command(SAVE)
+        until(lambda: not a.title().startswith("*"), "saved")
+        check("and is saved", path.read_text("utf-8") == "two" and a.close(CANCEL) == 0, path.read_text("utf-8"))
         path = documents / "binary.md"
         path.write_bytes(b"a\0b")
         a = start(path)

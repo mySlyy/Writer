@@ -386,9 +386,12 @@ pub fn problem(text: &str) {
     ask(app().window.get(), text, MB_OK | MB_ICONERROR);
 }
 
+/// In characters, with the end.
+pub const LONGEST_PATH: usize = 0x8000;
+
 /// The Open or Save As dialog.
 fn dialog(save: bool) -> Option<String> {
-    let mut file = [0u16; 1024];
+    let mut file = alloc::vec![0u16; LONGEST_PATH];
     if save {
         let name = wide(&title());
         let n = name.len().min(1000);
@@ -401,7 +404,7 @@ fn dialog(save: bool) -> Option<String> {
     o.owner = app().window.get();
     o.filter = filter.as_ptr();
     o.file = file.as_mut_ptr();
-    o.max_file = 1024;
+    o.max_file = LONGEST_PATH as u32;
     o.def_ext = ext.as_ptr();
     // OFN_EXPLORER | OFN_NOCHANGEDIR, and OFN_OVERWRITEPROMPT or OFN_FILEMUSTEXIST
     o.flags = 0x80000 | 0x8 | if save { 0x2 } else { 0x1000 };
