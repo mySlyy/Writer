@@ -9,7 +9,7 @@ A small native Markdown writer for macOS 14+ (Swift/SwiftUI). Markdown is on the
 - **PDF export (⌘P):** A4, written to Downloads and opened in Preview.
 - **Fonts** ship inside the app; nothing loads from Google.
 - **`.md` files:** Writer can be the default app for them.
-- **Haven:** a seam is prepared (`HavenAssistant` in WriterKit) but not connected.
+- **Haven:** Writer installs or updates the shared Slyy Haven when it starts, once `HAVEN_VERSION` is set in `build.yml` (slyy-haven: `docs/desktop_apps.md`). Writer does not use it yet: a seam is prepared (`HavenAssistant` in WriterKit) but not connected.
 - **Latest release:** 0.1.7, which added a double-click on the divider for a 50/50 split.
 
 ## Repository

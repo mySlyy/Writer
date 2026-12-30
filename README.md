@@ -15,7 +15,7 @@ fonts, logo, header and footer.
 - **Export PDF** (⌘P; A4, header and footer on every page) writes the PDF to Downloads and opens it in Preview;
   print it from there, or attach it (or the .md) to a mail, e.g. in Slyy Mailr.
 - Opens `.md` files by double-click (Settings → General → Open .md Files with Slyy Writer).
-- Prepared for Slyy Haven, the local assistant (`HavenAssistant` in WriterKit; not connected yet).
+- Prepared for Slyy Haven, the local assistant (`HavenAssistant` in WriterKit; not connected yet). Writer brings Haven along for the other Slyy apps.
 
 ## Layout
 
