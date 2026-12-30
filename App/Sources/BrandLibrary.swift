@@ -57,10 +57,9 @@ final class BrandLibrary: ObservableObject {
                                       bytesPerRow: width * 4, space: sRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        // A copy of the drawn pixels (row by row, 4 bytes each, as laid out above).
-        guard let bytes = context.makeImage()?.dataProvider?.data as Data? else { return nil }
-        return stride(from: 0, to: bytes.count, by: 4).map { i in
-            bytes[i..<i + 4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        // The drawn pixels, row by row, 4 bytes each, as laid out above.
+        return (0..<width * height).compactMap { i in
+            context.data.map { UInt32(bigEndian: $0.load(fromByteOffset: i * 4, as: UInt32.self)) }
         }
     }
 }

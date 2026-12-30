@@ -1,16 +1,45 @@
 import SwiftUI
 import WriterKit
 
+/// A part of the text as it was when the user asked Haven.
+struct Passage: Identifiable {
+    let id = UUID()
+    let range: NSRange
+    let text: String
+    let isWhole: Bool
+}
+
+extension ViewHandle<NSTextView> {
+    /// The selected text, or all of it when nothing is selected.
+    var passage: Passage? {
+        guard let view else { return nil }
+        let all = view.string as NSString
+        let selected = view.selectedRange()
+        let range = selected.length == 0 ? NSRange(location: 0, length: all.length) : selected
+        return Passage(range: range, text: all.substring(with: range), isWhole: range.length == all.length)
+    }
+
+    /// One edit, which Undo takes back. False, and no change, if the passage is no longer as it was.
+    func replace(_ passage: Passage, with text: String) -> Bool {
+        guard let view, let all = view.string as NSString?, NSMaxRange(passage.range) <= all.length,
+              all.substring(with: passage.range) == passage.text else { return false }
+        view.insertText(text, replacementRange: passage.range)
+        return true
+    }
+}
+
 /// The Markdown text with its syntax in the brand's colours: headings, quotes and code in the headings colour,
 /// links, list marks and emphasis in the link colour. Without a brand, the system accent colour.
 struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     let brand: Brand?
+    let handle: ViewHandle<NSTextView>
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         guard let view = scroll.documentView as? NSTextView else { return scroll }
         view.delegate = context.coordinator
+        handle.view = view
         view.isRichText = false
         view.allowsUndo = true
         view.isAutomaticQuoteSubstitutionEnabled = false

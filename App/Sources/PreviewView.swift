@@ -2,9 +2,9 @@ import SwiftUI
 import WebKit
 import WriterKit
 
-/// The preview's web view, for the PDF export.
-final class PreviewHandle {
-    weak var webView: WKWebView?
+/// A window's AppKit view for what SwiftUI can't do: the preview for the PDF export, the editor for Revise with Haven.
+final class ViewHandle<View: NSView> {
+    weak var view: View?
 }
 
 /// The rendered page. A new brand reloads it; typing only replaces the body, so the scroll position stays.
@@ -13,14 +13,14 @@ struct PreviewView: NSViewRepresentable {
     let title: String
     let brand: Brand?
     let baseURL: URL?
-    let handle: PreviewHandle
+    let handle: ViewHandle<WKWebView>
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
         let view = WKWebView()
         view.navigationDelegate = context.coordinator
-        handle.webView = view
+        handle.view = view
         return view
     }
 

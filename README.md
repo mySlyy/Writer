@@ -15,11 +15,14 @@ fonts, logo, header and footer.
 - **Export PDF** (⌘P; A4, header and footer on every page) writes the PDF to Downloads and opens it in Preview;
   print it from there, or attach it (or the .md) to a mail, e.g. in Slyy Mailr.
 - Opens `.md` files by double-click (Settings → General → Open .md Files with Slyy Writer).
-- Prepared for Slyy Haven, the local assistant (`HavenAssistant` in WriterKit; not connected yet).
+- **Revise with Haven** (⇧⌘R): say what should change in the selected text, or in the whole document. The AI on your own
+  Slyy server writes the revision; nothing changes until you choose Replace, and Undo takes it back. The way there is
+  Slyy Haven, which all Slyy apps share: Writer brings it along, the first app installs it, and it goes with the last.
+  Writer holds no AI key. Without Haven everything else works.
 
 ## Layout
 
-- `Packages/WriterKit`: Markdown → HTML, brands, website colours, page template, Haven seam.
+- `Packages/WriterKit`: Markdown → HTML, brands, website colours, page template, Haven client.
   Pure Foundation; `swift test --package-path Packages/WriterKit` (also on Linux; `WRITER_NET=1` adds a live
   read of a real website's colours).
 - `App/Sources`: the SwiftUI app. `project.yml` → `xcodegen generate` → `SlyyWriter.xcodeproj`.

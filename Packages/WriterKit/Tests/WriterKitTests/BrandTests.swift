@@ -153,15 +153,4 @@ final class BrandTests: XCTestCase {
         XCTAssertTrue(PageTemplate.css(evil).contains("font: 15px/1.55 'X', "))
         XCTAssertTrue(PageTemplate.header(evil).contains("<span>&lt;b&gt;</span>"))
     }
-
-    func testHavenIsAStub() async {
-        let haven: HavenAssistant = HavenUnavailable()
-        XCTAssertFalse(haven.isAvailable)
-        do {
-            _ = try await haven.revise("x", instruction: "shorten")
-            XCTFail("no Haven yet")
-        } catch {
-            XCTAssertEqual(error as? HavenError, HavenError(message: "Slyy Haven is not connected yet."))
-        }
-    }
 }

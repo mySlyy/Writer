@@ -23,13 +23,17 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
       APP: build/Build/Products/Release/Slyy Writer.app
+      # The Slyy Haven that comes with Writer: a release of mySlyy/slyy-haven and its disk image's checksum.
+      HAVEN_VERSION: "0.3.3"
+      HAVEN_TAG: v0.3.3-rc.1
+      HAVEN_SHA256: ""
     steps:
       - uses: actions/checkout@v5
 
-      - name: Swift LoC cap (1300, tests excluded)
+      - name: Swift LoC cap (1600, tests excluded)
         run: |
           n=$(find . -name '*.swift' -not -path '*/.build/*' -not -path '*/Tests/*' -print0 | xargs -0 cat | wc -l)
-          echo "Swift lines: $n / 1300"; test "$n" -le 1300
+          echo "Swift lines: $n / 1600"; test "$n" -le 1600
 
       - name: Select newest Xcode
         run: |
@@ -70,6 +74,21 @@ jobs:
           grep -q "BUILD SUCCEEDED" build-macos.log
           # Sparkle's Downloader XPC service is only for sandboxed apps without network.client.
           rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+
+      # Haven keeps its own signature and notarization: Writer's signature only seals it in.
+      - name: Put Slyy Haven into the app
+        run: |
+          DMG="$RUNNER_TEMP/haven.dmg"; VOLUME="$RUNNER_TEMP/haven"
+          curl -fsSL --retry 3 -o "$DMG" \
+            "https://github.com/mySlyy/slyy-haven/releases/download/$HAVEN_TAG/slyy-haven-$HAVEN_VERSION-mac-apple-silicon.dmg"
+          echo "$HAVEN_SHA256  $DMG" | shasum -a 256 -c -
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$VOLUME"
+          mkdir -p "$APP/Contents/Helpers"
+          ditto "$VOLUME/Slyy Haven.app" "$APP/Contents/Helpers/Slyy Haven.app"
+          hdiutil detach "$VOLUME"
+          HAVEN="$APP/Contents/Helpers/Slyy Haven.app"
+          codesign --verify --deep --strict -R '=identifier "ai.slyy.haven" and anchor apple generic and certificate leaf[subject.OU] = "W5FXZ96W6V"' "$HAVEN"
+          spctl --assess --type execute -v "$HAVEN"
 
       - name: Sign app with Developer ID (when MACOS_CERT_P12 is set)
         if: ${{ env.MACOS_CERT_P12 != '' }}

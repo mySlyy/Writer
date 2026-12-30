@@ -1,5 +1,5 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import WebKit
 import WriterKit
 
 /// One document window: Markdown on the left, the rendered page on the right; brand and PDF export in the toolbar.
@@ -11,7 +11,9 @@ struct EditorView: View {
     /// This window's brand and branding switch ("" = the brand last picked in any window, which sticks).
     @SceneStorage("brand") private var windowBrand = ""
     @SceneStorage("applyBranding") private var applyBranding = true
-    @State private var preview = PreviewHandle()
+    @State private var preview = ViewHandle<WKWebView>()
+    @State private var editor = ViewHandle<NSTextView>()
+    @State private var passage: Passage?
     @State private var problem: String?
     @State private var untitledID = UUID().uuidString
 
@@ -29,7 +31,7 @@ struct EditorView: View {
 
     var body: some View {
         HSplitView {
-            MarkdownEditor(text: $document.text, brand: brand)
+            MarkdownEditor(text: $document.text, brand: brand, handle: editor)
                 .frame(minWidth: 280)
             PreviewView(markdown: document.text, title: title, brand: brand, baseURL: fileURL, handle: preview)
                 .frame(minWidth: 320)
@@ -42,10 +44,17 @@ struct EditorView: View {
                 }
                 Toggle("Apply branding", isOn: $applyBranding)
             }
+            Button("Revise with Haven", systemImage: "wand.and.stars") { passage = editor.passage }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(document.text.trimmed.isEmpty)
+                .help("Let the AI on your Slyy server revise the selected text, or all of it (⇧⌘R)")
             Button("Export PDF", systemImage: "doc.richtext") {
                 Task { await exportPDF() }
             }
                 .keyboardShortcut("p")
+        }
+        .sheet(item: $passage) { passage in
+            RevisionView(passage: passage, editor: editor)
         }
         .alert("Slyy Writer", isPresented: Binding { problem != nil } set: { _ in problem = nil }) {
             Button("OK") {}
@@ -60,7 +69,7 @@ struct EditorView: View {
         do {
             let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
             let mark = (fileURL?.path ?? untitledID).pdfMark
-            let pdf = try await PDFExport.export(preview.webView, brand: brand, mark: mark)
+            let pdf = try await PDFExport.export(preview.view, brand: brand, mark: mark)
             let url = try title.writePDF(pdf, in: downloads, mark: mark)
             // Opened in Preview (else the default PDF app).
             if let viewer = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {

@@ -1,7 +1,7 @@
-Slyy Writer 0.1.8
+Slyy Writer 0.2.0
 
-- Files in UTF-16 or Windows-1252 open with their real letters. A file that can't be read safely is refused instead of
-  being damaged when saved.
-- Export PDF replaces only this document's own earlier export, never another file with the same name in Downloads: the new
-  one is then called "Report 2.pdf".
-- Opening a Markdown file with certain hidden control characters no longer crashes the app.
+- Revise with Haven (⇧⌘R): say what should change in the selected text or the whole document, and the AI on your own Slyy
+  server writes the revision. Nothing changes until you choose Replace, and Undo takes it back.
+- Slyy Haven comes with Writer. Choose Open Slyy Haven in Settings, set it up once and enter the pairing code of your Slyy
+  server. All Slyy apps share the same Haven, and it removes itself after the last one is deleted.
+- Writer holds no AI key and connects to no AI service itself.
