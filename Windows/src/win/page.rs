@@ -113,7 +113,7 @@ pub fn follow(range: Range) {
     };
     let lower = url.to_ascii_lowercase();
     if ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
-        unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), null(), null(), 1) };
+        open(url);
     }
 }
 
@@ -173,14 +173,13 @@ fn colour_of(hex: &str) -> u32 {
     colorref(writer::brand::safe_colour(hex, (0, 0, 0)))
 }
 
-/// The PDF goes to Downloads, named as the document (an earlier export replaced), and opens at once.
+/// The PDF goes to Downloads, named once it is whole (as the document, replacing this document's earlier export,
+/// never another file: then "<title> 2.pdf"), and opens at once.
 pub fn export() {
     let a = app();
-    let title = file::title();
-    let out = format!("{}\\{title}.pdf", known(&FOLDERID_DOWNLOADS, ""));
+    let (title, folder) = (file::title(), known(&FOLDERID_DOWNLOADS, ""));
     let fail = |why: &str| file::problem(&format!("The PDF could not be made.\n\n{why}"));
-    // Printed beside it first: an earlier export stays until the new one is complete, as on macOS.
-    let temp_path = format!("{out}.{}.tmp", unsafe { GetCurrentProcessId() });
+    let temp_path = format!("{folder}\\{title}.{}.tmp", unsafe { GetCurrentProcessId() });
     let temp = wide(&temp_path);
     // DEVMODEW: dmSize, dmFields (DM_ORIENTATION | DM_PAPERSIZE), portrait, A4.
     let mut mode = [0u8; 220];
@@ -266,28 +265,33 @@ pub fn export() {
         };
         DeleteDC(dc);
     }
-    // Complete when EndDoc returns; without the author the driver gives it, the Windows account's full name.
+    // Complete when EndDoc returns. The author the driver gives it, the Windows account's full name, goes; the mark
+    // that says whose export it is comes last.
+    let mark = file::export_mark();
     ok = ok
-        && file::read(&temp_path)
-            .is_ok_and(|mut pdf| !rtf::blank_pdf_author(&mut pdf) || file::write_atomic(&temp_path, &pdf).is_ok());
-    let out_w = wide(&out);
-    if !ok || unsafe { MoveFileExW(temp.as_ptr(), out_w.as_ptr(), 1 | 8) } == 0 {
-        // REPLACE_EXISTING | WRITE_THROUGH
-        let error = unsafe { GetLastError() };
+        && file::read(&temp_path).is_ok_and(|mut pdf| {
+            rtf::blank_pdf_author(&mut pdf);
+            pdf.extend_from_slice(mark.as_bytes());
+            file::write_atomic(&temp_path, &pdf).is_ok()
+        });
+    if !ok {
         unsafe { DeleteFileW(temp.as_ptr()) };
-        if !ok {
-            return fail("Windows could not print to \"Microsoft Print to PDF\".");
-        }
-        let why = "If it is open in another program, close it, then export again.";
-        return fail(&format!("{out} could not be replaced. {why}\n\n{}", error_text(error)));
+        return fail("Windows could not print to \"Microsoft Print to PDF\".");
     }
+    let out = match file::place(&temp_path, &format!("{folder}\\{title}"), ".pdf", mark.as_bytes()) {
+        Ok(out) => out,
+        Err((out, error)) => {
+            unsafe { DeleteFileW(temp.as_ptr()) };
+            let why = "If it is open in another program, close it, then export again.";
+            return fail(&format!("{out} could not be written. {why}\n\n{}", error_text(error)));
+        }
+    };
     if let Some(page) = cut {
         let why = "A table row or a quote taller than a page is cut off at the foot of the page";
         let note = format!("The PDF is saved as {out}, but it is not complete.\n\n{why} (page {page}).");
         ask(a.window.get(), &note, MB_OK | MB_ICONWARNING);
     }
-    // Above 32: an app took the file.
-    if unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), out_w.as_ptr(), null(), null(), 1) } as usize <= 32 {
+    if !open(&out) {
         let why = "no app is set for PDF files, or it could not start";
         let note = format!("The PDF is saved as {out}.\n\nWindows did not open it: {why}.");
         ask(a.window.get(), &note, MB_OK | MB_ICONINFO);

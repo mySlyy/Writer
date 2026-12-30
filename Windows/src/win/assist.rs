@@ -327,10 +327,8 @@ impl Drop for Pipe {
 
 /// Haven's pipe: HAVEN_SOCKET, else \\.\pipe\slyy-haven-<this user's SID>.
 fn pipe_name() -> Result<String, String> {
-    let mut buf = [0u16; 512];
-    let n = unsafe { GetEnvironmentVariableW(wide("HAVEN_SOCKET").as_ptr(), buf.as_mut_ptr(), 512) } as usize;
-    if n > 0 && n < 512 {
-        return haven::local_pipe(&narrow(&buf)).ok_or_else(|| "HAVEN_SOCKET is not a pipe on this computer.".into());
+    if let Some(name) = env("HAVEN_SOCKET") {
+        return haven::local_pipe(&name).ok_or_else(|| "HAVEN_SOCKET is not a pipe on this computer.".into());
     }
     let token = token(unsafe { GetCurrentProcess() }, 1).ok_or("Windows did not tell who you are.")?;
     let mut s = null_mut();

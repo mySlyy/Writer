@@ -898,6 +898,32 @@ pub fn set_text(w: H, s: &str) {
     unsafe { SetWindowTextW(w, wide(s).as_ptr()) };
 }
 
+/// An environment variable of at most 511 characters; None when it is not set, or empty.
+pub fn env(name: &str) -> Option<String> {
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetEnvironmentVariableW(wide(name).as_ptr(), buf.as_mut_ptr(), 512) } as usize;
+    (1..512).contains(&n).then(|| narrow(&buf[..n]))
+}
+
+/// What a check of the window sets, so that it leaves the user's files and settings alone. Debug builds only.
+pub fn test(name: &str) -> Option<String> {
+    if cfg!(debug_assertions) {
+        env(name)
+    } else {
+        None
+    }
+}
+
+/// Opens a file or an address with the app the user chose for it; false when none took it.
+pub fn open(target: &str) -> bool {
+    if let Some(folder) = test("WRITER_TEST_FOLDER") {
+        let opened = alloc::format!("{folder}\\opened.txt");
+        return super::file::write_atomic(&opened, target.as_bytes()).is_ok();
+    }
+    let done = unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null(), null(), 1) };
+    done as usize > 32 // above 32: an app took it
+}
+
 pub fn ask(owner: H, text: &str, kind: u32) -> i32 {
     unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide("Slyy Writer").as_ptr(), kind) }
 }

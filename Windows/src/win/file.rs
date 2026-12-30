@@ -23,7 +23,10 @@ static EDITOR: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 pub fn known(id: &Guid, sub: &str) -> String {
     let mut p = null_mut();
     let mut path = String::new();
-    if unsafe { SHGetKnownFolderPath(id, 0, null_mut(), &mut p) } == 0 {
+    if let Some(folder) = test("WRITER_TEST_FOLDER") {
+        path = format!("{folder}\\{:08x}", id.0);
+        unsafe { CreateDirectoryW(wide(&path).as_ptr(), null_mut()) };
+    } else if unsafe { SHGetKnownFolderPath(id, 0, null_mut(), &mut p) } == 0 {
         path = narrow(unsafe { &from_ptr(p) });
     }
     unsafe { CoTaskMemFree(p.cast()) };
@@ -97,6 +100,34 @@ pub fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), u32> {
         unsafe { DeleteFileW(temp_w.as_ptr()) };
     }
     Err(error)
+}
+
+/// Moves the finished file `from` to `name` + `ending`, `name` 2 + `ending` and so on: over a file that ends with
+/// `mark`, or as a new one. Never over another file, not even one that appeared while this one was made. The path it
+/// got, or the path that failed and why.
+pub fn place(from: &str, name: &str, ending: &str, mark: &[u8]) -> Result<String, (String, u32)> {
+    let mut n = 1;
+    loop {
+        let to = if n == 1 { format!("{name}{ending}") } else { format!("{name} {n}{ending}") };
+        let ours = read(&to).is_ok_and(|bytes| bytes.ends_with(mark));
+        // MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH
+        if unsafe { MoveFileExW(wide(from).as_ptr(), wide(&to).as_ptr(), ours as u32 | 8) } != 0 {
+            return Ok(to);
+        }
+        let error = unsafe { GetLastError() };
+        if ours || ![80, 183].contains(&error) {
+            return Err((to, error)); // ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+        }
+        n += 1;
+    }
+}
+
+/// The mark at the end of this document's exports: a hash of its path, or of this window for untitled text, so the
+/// PDF does not say where the document is. A comment after the end of a PDF, which readers pass over.
+pub fn export_mark() -> String {
+    let path = app().path.borrow();
+    let owner = if path.is_empty() { fingerprint(&wide(&own_id())) } else { file_key(&path) as u64 };
+    format!("\n%Slyy Writer {owner:016x}\n")
 }
 
 /// The names of the files `pattern` (a folder and a wildcard) matches.
@@ -519,10 +550,15 @@ fn recover(file: &str) {
 
 const KEY: &str = "Software\\Slyy\\Writer";
 
+/// A key below HKEY_CURRENT_USER.
+fn key(path: &str) -> Vec<u16> {
+    wide(&test("WRITER_TEST_REGISTRY").map_or(path.into(), |root| format!("{root}\\{path}")))
+}
+
 pub fn default_brand() -> String {
     let mut buf = [0u16; 128];
     let mut n = 256u32;
-    let (key, name) = (wide(KEY), wide("DefaultBrand"));
+    let (key, name) = (key(KEY), wide("DefaultBrand"));
     let rc = unsafe { RegGetValueW(HKCU, key.as_ptr(), name.as_ptr(), 2, null_mut(), buf.as_mut_ptr().cast(), &mut n) };
     if rc == 0 {
         narrow(&buf)
@@ -535,11 +571,11 @@ pub fn set_default_brand(id: &str) {
     registry(KEY, "DefaultBrand", id);
 }
 
-fn registry(key: &str, name: &str, value: &str) -> bool {
+fn registry(path: &str, name: &str, value: &str) -> bool {
     let v = wide(value);
     let name = (!name.is_empty()).then(|| wide(name));
     let name_ptr = name.as_ref().map_or(null(), |n| n.as_ptr());
-    let rc = unsafe { RegSetKeyValueW(HKCU, wide(key).as_ptr(), name_ptr, 1, v.as_ptr().cast(), v.len() as u32 * 2) };
+    let rc = unsafe { RegSetKeyValueW(HKCU, key(path).as_ptr(), name_ptr, 1, v.as_ptr().cast(), v.len() as u32 * 2) };
     rc == 0
 }
 
@@ -562,8 +598,7 @@ pub fn associate() -> bool {
     ok &= registry(caps, "ApplicationDescription", "Markdown with a branded preview and PDF export");
     ok &= registry("Software\\RegisteredApplications", "Slyy Writer", caps);
     unsafe { SHChangeNotify(0x0800_0000, 0, null_mut(), null_mut()) }; // SHCNE_ASSOCCHANGED
-    let page = wide("ms-settings:defaultapps?registeredAppUser=Slyy%20Writer");
-    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), page.as_ptr(), null(), null(), 1) };
+    super::sys::open("ms-settings:defaultapps?registeredAppUser=Slyy%20Writer");
     ok
 }
 
