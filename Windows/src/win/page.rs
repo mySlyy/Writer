@@ -68,15 +68,24 @@ fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
     })
 }
 
+/// How much larger a pane shows its text, as a fraction. 0, 0: not at all.
+pub fn zoom(pane: H) -> (u32, u32) {
+    let (mut n, mut d) = (0, 0);
+    send(pane, EM_GETZOOM, &mut n as *mut u32 as usize, &mut d as *mut u32 as isize);
+    (n, d)
+}
+
 /// Lays the page out again, keeping the scroll position.
 pub fn render() {
     let (preview, width) = (app().preview.get(), preview_width());
     app().laid_out.set(width);
     let rtf = page_rtf(brand().as_ref(), width, true);
-    let mut scroll = [0i32; 2];
+    // A new text takes the control back to its own size.
+    let (mut scroll, (n, d)) = ([0i32; 2], zoom(preview));
     send(preview, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
     send(preview, WM_SETREDRAW, 0, 0);
     set_rtf(preview, &rtf);
+    send(preview, EM_SETZOOM, n as usize, d as isize);
     send(preview, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
     send(preview, WM_SETREDRAW, 1, 0);
     unsafe { InvalidateRect(preview, null(), 1) };

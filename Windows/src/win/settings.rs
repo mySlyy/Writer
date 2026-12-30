@@ -1,7 +1,7 @@
 //! Settings, as on macOS: General (open .md files with Writer, Haven's status) and Brands (the list, New Brand, and
 //! the selected brand's form: kept with Save; Active, New and Delete take effect at once). Esc closes it.
 
-use super::app::{self, app, scale};
+use super::app::{self, app};
 use super::look::*;
 use super::{assist, file, net, sys::*};
 use alloc::{format, string::String, vec::Vec};
@@ -32,13 +32,23 @@ const WM_STATUS: u32 = WM_APP + 3;
 type Colours = Result<[String; 3], String>;
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
+/// Its own scale, as it can be on another screen than the main window.
+static DPI: AtomicI32 = AtomicI32::new(96);
+/// Its font, and the small semibold of a section's name.
+static FONTS: [AtomicPtr<core::ffi::c_void>; 2] = [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())];
 /// How far the form is scrolled across and down, in pixels: only when the screen is too small for the form (1080p at
 /// 150% is too short, 1366 x 768 at 175% too narrow as well).
 static SCROLLED: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
 /// The form's width and height. Its controls stay where they are; the window scrolls over them.
 const SIZE: [i32; 2] = [840, 650];
 
+const STYLE: u32 = WS_CAPTION | WS_SYSMENU;
+
 pub const CLASS: &str = "SlyyWriterSettings";
+
+fn scale(n: i32) -> i32 {
+    n * DPI.load(Ordering::Relaxed) / 96
+}
 
 pub fn show() {
     let open = WINDOW.load(Ordering::Relaxed);
@@ -46,28 +56,66 @@ pub fn show() {
         unsafe { SetForegroundWindow(open) };
         return;
     }
+    let main = app().window.get();
+    DPI.store(app::dpi(), Ordering::Relaxed);
+    let w = new_window(0, CLASS, "Settings", STYLE, app::beside(size(main), 40), main, null_mut());
+    unsafe { ShowWindow(w, 1) };
+}
+
+/// The window's width and height on the screen  is on. On a screen too narrow or too short for the form, as wide or
+/// as tall as the screen with room for a scroll bar, and the form scrolls.
+fn size(w: H) -> (i32, i32) {
+    let (work, dpi) = (app::work_area(w), DPI.load(Ordering::Relaxed) as u32);
+    let (fit_x, fit_y) = (work.right - work.left, work.bottom - work.top);
     let mut r = Rect { left: 0, top: 0, right: scale(SIZE[0]), bottom: scale(SIZE[1]) };
-    let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
-        let (main_window, dpi) = (app().window.get(), GetDpiForWindow(app().window.get()));
-        AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
-        // On the screen beside the main window. On a screen too narrow or too short for it, as wide or as tall as the
-        // screen with room for a scroll bar, and the form scrolls.
-        let (main, mut screen) = (rect(main_window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
-        GetMonitorInfoW(MonitorFromWindow(main_window, 2), &mut screen); // MONITOR_DEFAULTTONEAREST
-        let work = screen.work;
-        let (fit_x, fit_y) = (work.right - work.left, work.bottom - work.top);
+        AdjustWindowRectExForDpi(&mut r, STYLE, 0, 0, dpi);
         if r.right - r.left > fit_x {
             r.bottom += GetSystemMetricsForDpi(3, dpi); // SM_CYHSCROLL
         }
         if r.bottom - r.top > fit_y {
             r.right += GetSystemMetricsForDpi(2, dpi); // SM_CXVSCROLL
         }
-        let (width, height) = ((r.right - r.left).min(fit_x), (r.bottom - r.top).min(fit_y));
-        let x = (main.left + scale(40)).min(work.right - width).max(work.left);
-        let y = (main.top + scale(40)).min(work.bottom - height).max(work.top);
-        let w = new_window(0, CLASS, "Settings", style, (x, y, width, height), main_window, null_mut());
-        ShowWindow(w, 1);
+    }
+    ((r.right - r.left).min(fit_x), (r.bottom - r.top).min(fit_y))
+}
+
+/// The window on a screen of another scale: its controls where they were, to that scale, in a font for it.
+fn rescale(w: H, dpi: i32, at: &Rect) {
+    for bar in [0, 1] {
+        scroll(w, bar, 0);
+    }
+    let old = DPI.swap(dpi, Ordering::Relaxed);
+    // First back to the designed number, which scale() rounded down: so nothing drifts from screen to screen.
+    let to = |n: i32| scale((n * 96 + old - 1) / old);
+    let fonts = take_fonts();
+    let mut origin = [0, 0];
+    unsafe { ScreenToClient(w, &mut origin) };
+    for c in controls(w) {
+        let r = rect(c, GetWindowRect);
+        let (x, y) = (to(r.left + origin[0]), to(r.top + origin[1]));
+        unsafe { MoveWindow(c, x, y, to(r.right - r.left), to(r.bottom - r.top), 0) };
+        send(c, WM_SETFONT, ui_font(unsafe { GetDlgCtrlID(c) } as u16 == HEADING) as usize, 0);
+    }
+    fonts.iter().for_each(|f| unsafe {
+        DeleteObject(*f);
+    });
+    let (width, height) = size(w);
+    place(w, &Rect { right: at.left + width, bottom: at.top + height, ..*at });
+    set_bars(w);
+    unsafe { InvalidateRect(w, null(), 1) };
+}
+
+/// The form's scroll bars, each shown only when the form is larger than the window that way. Each is set twice, as a
+/// bar that shows makes the window's inside smaller the other way; for the same reason both begin hidden.
+fn set_bars(w: H) {
+    unsafe { ShowScrollBar(w, 3, 0) }; // SB_BOTH
+    for bar in [0, 1, 0, 1] {
+        let client = rect(w, GetClientRect);
+        let page = [client.right, client.bottom][bar] as u32;
+        // SIF_RANGE | SIF_PAGE
+        let info = ScrollInfo { size: 28, mask: 3, max: scale(SIZE[bar]) - 1, page, ..Default::default() };
+        unsafe { SetScrollInfo(w, bar as i32, &info, 1) };
     }
 }
 
@@ -114,15 +162,18 @@ fn add(w: H, class: &str, text: &str, style: u32, id: u16, (x, y, cx, cy): (i32,
     control(w, class, text, style, id, (scale(x), scale(y), scale(cx), scale(cy)), ui_font(false))
 }
 
-/// The settings' font (or the small semibold of a section's name), made once at the main window's DPI.
+/// One of the two FONTS, made when it is first needed.
 fn ui_font(heading: bool) -> H {
-    static FONTS: [AtomicPtr<core::ffi::c_void>; 2] = [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())];
     let slot = &FONTS[heading as usize];
     if slot.load(Ordering::Relaxed).is_null() {
-        let dpi = unsafe { GetDpiForWindow(app().window.get()) };
-        slot.store(app::ui_font(dpi, heading), Ordering::Relaxed);
+        slot.store(app::ui_font(DPI.load(Ordering::Relaxed) as u32, heading), Ordering::Relaxed);
     }
     slot.load(Ordering::Relaxed)
+}
+
+/// The two FONTS, for the caller to delete once no control uses them.
+fn take_fonts() -> [H; 2] {
+    FONTS.each_ref().map(|slot| slot.swap(null_mut(), Ordering::Relaxed))
 }
 
 /// A section's name as slyy.ai sets one: capitals, muted, over a 1 px rule across the window. The rule comes first,
@@ -156,7 +207,7 @@ fn create(w: H) {
     ];
     let rows = [136, 168, 236, 268, 300, 332, 364, 396];
     // A label is level with its field's text, which an edit draws inside its border and a pixel lower.
-    let down = unsafe { GetSystemMetricsForDpi(46, app::dpi() as u32) } + 1; // SM_CYEDGE
+    let down = unsafe { GetSystemMetricsForDpi(46, DPI.load(Ordering::Relaxed) as u32) } + 1; // SM_CYEDGE
     let label = |text: &str, y: i32| {
         let c = add(w, "STATIC", text, 0, 0, (222, y, 116, 20));
         unsafe { MoveWindow(c, scale(222), scale(y) + down, scale(116), scale(20), 0) };
@@ -379,17 +430,11 @@ fn command(id: u16, code: u32) {
 pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) -> isize {
     match m {
         WM_CREATE => {
+            SCROLLED.iter().for_each(|s| s.store(0, Ordering::Relaxed));
             create(w);
-            // SIF_RANGE | SIF_PAGE: a bar shows only when the form is larger than the window that way. Each is set
-            // twice, as a bar that shows makes the window's inside smaller the other way.
-            for bar in [0, 1, 0, 1] {
-                SCROLLED[bar].store(0, Ordering::Relaxed);
-                let client = rect(w, GetClientRect);
-                let page = [client.right, client.bottom][bar] as u32;
-                let info = ScrollInfo { size: 28, mask: 3, max: scale(SIZE[bar]) - 1, page, ..Default::default() };
-                SetScrollInfo(w, bar as i32, &info, 1);
-            }
+            set_bars(w);
         }
+        WM_DPICHANGED => rescale(w, (wp & 0xFFFF) as i32, &*(lp as *const Rect)),
         WM_HSCROLL | WM_VSCROLL => {
             let (bar, client) = ((m == WM_VSCROLL) as usize, rect(w, GetClientRect));
             let (now, page) = (SCROLLED[bar].load(Ordering::Relaxed), [client.right, client.bottom][bar]);
@@ -468,6 +513,12 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             for n in 0..3 {
                 swatch(n, None);
             }
+        }
+        WM_NCDESTROY => {
+            // Its controls, which used them, are gone.
+            take_fonts().iter().for_each(|f| {
+                DeleteObject(*f);
+            });
         }
         _ => return DefWindowProcW(w, m, wp, lp),
     }

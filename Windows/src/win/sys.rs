@@ -385,6 +385,8 @@ extern "system" {
     pub fn KillTimer(w: H, id: usize) -> i32;
     pub fn MessageBoxW(w: H, text: *const u16, caption: *const u16, kind: u32) -> i32;
     pub fn GetDpiForWindow(w: H) -> u32;
+    pub fn GetDpiForSystem() -> u32;
+    pub fn ShowScrollBar(w: H, bar: i32, show: i32) -> i32;
     pub fn SystemParametersInfoForDpi(action: u32, param: u32, data: H, ini: u32, dpi: u32) -> i32;
     pub fn GetSysColor(i: i32) -> u32;
     pub fn GetSysColorBrush(i: i32) -> H;
@@ -622,6 +624,9 @@ pub const WM_LBUTTONUP: u32 = 0x0202;
 pub const WM_LBUTTONDBLCLK: u32 = 0x0203;
 pub const WM_DROPFILES: u32 = 0x0233;
 pub const WM_DPICHANGED: u32 = 0x02E0;
+pub const WM_NCDESTROY: u32 = 0x82;
+pub const EM_GETZOOM: u32 = 0x4E0;
+pub const EM_SETZOOM: u32 = 0x4E1;
 pub const WM_CUT: u32 = 0x0300;
 pub const WM_COPY: u32 = 0x0301;
 pub const WM_CLEAR: u32 = 0x0303;
@@ -780,6 +785,18 @@ pub fn rect(w: H, get: unsafe extern "system" fn(H, *mut Rect) -> i32) -> Rect {
     let mut r = Rect::default();
     unsafe { get(w, &mut r) };
     r
+}
+
+/// Moves a window to where Windows wants it (WM_DPICHANGED).
+pub fn place(w: H, r: &Rect) {
+    // SWP_NOZORDER | SWP_NOACTIVATE
+    unsafe { SetWindowPos(w, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, 0x4 | 0x10) };
+}
+
+/// The controls of a window.
+pub fn controls(w: H) -> impl Iterator<Item = H> {
+    let get = |w: H, which: u32| Some(unsafe { GetWindow(w, which) }).filter(|c| !c.is_null());
+    core::iter::successors(get(w, 5), move |c| get(*c, 2)) // GW_CHILD, GW_HWNDNEXT
 }
 
 /// A colour as Windows takes it (COLORREF): red in the low byte.

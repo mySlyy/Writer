@@ -66,8 +66,7 @@ fn build() -> u32 {
 pub fn dress(w: H) {
     unsafe {
         DwmSetWindowAttribute(w, 20, &(dark() as i32), 4); // DWMWA_USE_IMMERSIVE_DARK_MODE
-        let mut c = GetWindow(w, 5); // GW_CHILD
-        while !c.is_null() {
+        for c in controls(w) {
             let mut class = [0u16; 32];
             GetClassNameW(c, class.as_mut_ptr(), 32);
             let (class, style) = (narrow(&class), GetWindowLongPtrW(c, GWL_STYLE) as u32);
@@ -84,7 +83,6 @@ pub fn dress(w: H) {
                 SetWindowLongPtrW(c, GWL_EXSTYLE, edge as isize);
                 SetWindowPos(c, null_mut(), 0, 0, 0, 0, 0x37); // NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED
             }
-            c = GetWindow(c, 2); // GW_HWNDNEXT
         }
         RedrawWindow(w, null(), null_mut(), 0x485); // RDW_INVALIDATE | ERASE | ALLCHILDREN | FRAME
     }

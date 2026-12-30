@@ -42,6 +42,8 @@ const RECOVERY_TIMER: usize = 2;
 const LAYOUT_TIMER: usize = 3;
 /// A picture arrived from the web (lParam: Box<(String, Option<Vec<u8>>)>).
 pub const WM_PICTURE: u32 = WM_APP + 1;
+/// Debug builds only, posted by scripts/check_scale.py: WM_DPICHANGED, which Windows takes from no other program.
+const WM_TEST_DPI: u32 = WM_APP + 6;
 
 /// The window's state. Only the UI thread touches it; every field is a Cell, so a control's notification arriving
 /// while a message to it is being handled can never alias a mutable borrow.
@@ -144,9 +146,7 @@ pub fn run() -> u32 {
         return 1;
     }
     // The designed size, but no bigger than the screen it opens on, and all of the window on that screen.
-    let (r, mut screen) = (rect(window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
-    unsafe { GetMonitorInfoW(MonitorFromWindow(window, 2), &mut screen) }; // MONITOR_DEFAULTTONEAREST
-    let work = screen.work;
+    let (r, work) = (rect(window, GetWindowRect), work_area(window));
     let (sx, sy) = (scale(1100).min(work.right - work.left), scale(720).min(work.bottom - work.top));
     let (x, y) = (r.left.min(work.right - sx).max(work.left), r.top.min(work.bottom - sy).max(work.top));
     unsafe { SetWindowPos(window, null_mut(), x, y, sx, sy, 0x4) }; // SWP_NOZORDER
@@ -183,6 +183,10 @@ fn message_loop() -> u32 {
     let table = unsafe { CreateAcceleratorTableW(keys.as_ptr(), keys.len() as i32) };
     let mut msg: Msg = unsafe { core::mem::zeroed() };
     while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
+        if cfg!(debug_assertions) && msg.message == WM_TEST_DPI {
+            send(msg.hwnd, WM_DPICHANGED, msg.wp, msg.lp);
+            continue;
+        }
         let root = unsafe { GetAncestor(msg.hwnd, 2) }; // GA_ROOT
         if root == a.window.get() {
             if unsafe { TranslateAcceleratorW(root, table, &msg) } != 0 || toolbar_tab(&msg) {
@@ -318,6 +322,7 @@ fn create(window: H) {
     let preview = child("RICHEDIT50W", "", rich | ES_READONLY, 0);
     a.editor.set(editor);
     a.preview.set(preview);
+    zoom_panes(unsafe { GetDpiForSystem() }, a.dpi.get());
     send(editor, EM_EXLIMITTEXT, 0, 0x7FFF_FFFE);
     send(editor, EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
     send(editor, EM_SETOLECALLBACK, 0, &EDITOR_CALLBACK as *const &OleCallback as isize);
@@ -420,6 +425,35 @@ pub fn ui_font(dpi: u32, heading: bool) -> H {
             lf[16..20].copy_from_slice(&600i32.to_le_bytes()); // lfWeight
         }
         CreateFontIndirectW(&lf)
+    }
+}
+
+/// Where a window of this size opens: a little into the main window, and all of it on that window's screen, whose
+/// size is its largest.
+pub fn beside((width, height): (i32, i32), by: i32) -> (i32, i32, i32, i32) {
+    let (main, work) = (rect(app().window.get(), GetWindowRect), work_area(app().window.get()));
+    let (width, height) = (width.min(work.right - work.left), height.min(work.bottom - work.top));
+    let x = (main.left + scale(by)).min(work.right - width).max(work.left);
+    (x, (main.top + scale(by)).min(work.bottom - height).max(work.top), width, height)
+}
+
+/// The screen a window is on, without the taskbar.
+pub fn work_area(w: H) -> Rect {
+    let mut screen = MonitorInfo { size: 40, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(w, 2), &mut screen) }; // MONITOR_DEFAULTTONEAREST
+    screen.work
+}
+
+/// The text of both panes from the scale `from` to the scale `to`. Their control draws at the scale of the first
+/// screen, wherever the window is; its zoom makes up for that, times what the user zoomed with Ctrl and the wheel.
+fn zoom_panes(from: u32, to: u32) {
+    for pane in [app().editor.get(), app().preview.get()] {
+        let (n, d) = match page::zoom(pane) {
+            (_, 0) => (to, from),
+            (n, d) => (n * to, d * from),
+        };
+        let common = (1..=n.min(d)).rev().find(|c| n % c == 0 && d % c == 0).unwrap_or(1);
+        send(pane, EM_SETZOOM, (n / common) as usize, (d / common) as isize);
     }
 }
 
@@ -775,19 +809,15 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             SetTimer(w, LAYOUT_TIMER, 150, null_mut());
         }
         WM_DPICHANGED => {
-            a.dpi.set((wp & 0xFFFF) as u32);
+            let dpi = (wp & 0xFFFF) as u32;
+            zoom_panes(a.dpi.replace(dpi), dpi);
             let old = a.font.replace(ui_font(a.dpi.get(), false));
             // Every label and button has the new font before the old one goes; the panes keep their own.
-            let mut c = GetWindow(w, 5); // GW_CHILD
-            while !c.is_null() {
-                if c != a.editor.get() && c != a.preview.get() {
-                    send(c, WM_SETFONT, a.font.get() as usize, 1);
-                }
-                c = GetWindow(c, 2); // GW_HWNDNEXT
+            for c in controls(w).filter(|c| ![a.editor.get(), a.preview.get()].contains(c)) {
+                send(c, WM_SETFONT, a.font.get() as usize, 1);
             }
             DeleteObject(old);
-            let r = &*(lp as *const Rect);
-            SetWindowPos(w, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, 0x4 | 0x10);
+            place(w, &*(lp as *const Rect));
         }
         WM_GETMINMAXINFO => {
             let info = lp as *mut [i32; 10];

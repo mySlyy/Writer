@@ -3,7 +3,7 @@
 //! back. Writer holds no model credentials and calls no provider. Nothing changes until the user picks Replace,
 //! which is one undoable edit. Without Haven, Writer works as before and says why it can't revise.
 
-use super::app::{announce, app, editor_text, live_region, scale, VERSION};
+use super::app::{self, announce, app, editor_text, live_region, VERSION};
 use super::look::*;
 use super::{file, net, sys::*};
 use alloc::{
@@ -13,7 +13,7 @@ use alloc::{
     sync::Arc,
     vec::Vec,
 };
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 use writer::haven::{self, Event};
 use writer::json::Json;
 
@@ -44,6 +44,8 @@ struct Job {
 }
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
+/// Its own scale, as it can be on another screen than the main window.
+static DPI: AtomicI32 = AtomicI32::new(96);
 static JOB: AtomicPtr<Job> = AtomicPtr::new(null_mut());
 /// Whether the status line says something went wrong, which shows it in red.
 static PROBLEM: AtomicBool = AtomicBool::new(false);
@@ -55,6 +57,10 @@ fn job() -> Option<&'static mut Job> {
 }
 
 pub const CLASS: &str = "SlyyWriterHaven";
+
+fn scale(n: i32) -> i32 {
+    n * DPI.load(Ordering::Relaxed) / 96
+}
 
 /// Opens the window for the current selection, or the whole document when nothing is selected.
 pub fn show() {
@@ -73,12 +79,12 @@ pub fn show() {
     let state =
         Box::new(Job { range, original, stop: Arc::new(AtomicBool::new(false)), answer: String::new(), busy: false });
     JOB.store(Box::into_raw(state), Ordering::Relaxed);
+    DPI.store(app::dpi(), Ordering::Relaxed);
     let mut r = Rect { left: 0, top: 0, right: scale(560), bottom: scale(440) };
     let style = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | 0x0200_0000; // WS_CLIPCHILDREN, under the paper
     unsafe {
-        AdjustWindowRectExForDpi(&mut r, style, 0, 0, GetDpiForWindow(app().window.get()));
-        let main = rect(app().window.get(), GetWindowRect);
-        let at = (main.left + scale(60), main.top + scale(60), r.right - r.left, r.bottom - r.top);
+        AdjustWindowRectExForDpi(&mut r, style, 0, 0, app::dpi() as u32);
+        let at = app::beside((r.right - r.left, r.bottom - r.top), 60);
         let w = new_window(0, CLASS, "Revise with Haven", style, at, app().window.get(), null_mut());
         ShowWindow(w, 1);
     }
@@ -95,7 +101,7 @@ fn item(id: u16) -> H {
 fn create(w: H) {
     WINDOW.store(w, Ordering::Relaxed);
     PROBLEM.store(false, Ordering::Relaxed);
-    let font = super::app::ui_font(unsafe { GetDpiForWindow(w) }, false);
+    let font = app::ui_font(app::dpi() as u32, false);
     let add = |class: &str, text: &str, style: u32, id: u16| {
         control(w, class, text, style, id, (0, 0, 0, 0), font);
     };
@@ -130,16 +136,16 @@ fn create(w: H) {
 fn layout(w: H) {
     let rc = rect(w, GetClientRect);
     let (width, height, pad) = (rc.right, rc.bottom, scale(12));
-    let place = |id: u16, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(item(id), x, y, cx, cy, 1) };
-    place(0, pad, pad, width - 2 * pad, scale(20));
+    let at = |id: u16, x: i32, y: i32, cx: i32, cy: i32| unsafe { MoveWindow(item(id), x, y, cx, cy, 1) };
+    at(0, pad, pad, width - 2 * pad, scale(20));
     let button = scale(96);
-    place(INSTRUCTION, pad, pad + scale(23), width - 3 * pad - button, scale(28));
-    place(REVISE, width - pad - button, pad + scale(23), button, scale(28));
-    place(STATUS, pad, pad + scale(60), width - 2 * pad, scale(36));
-    place(WORKING, pad, pad + scale(98), width - 2 * pad, scale(2));
-    place(RESULT, pad, pad + scale(100), width - 2 * pad, height - pad * 3 - scale(128));
-    place(REPLACE, width - 2 * pad - 2 * button, height - pad - scale(28), button, scale(28));
-    place(STOP, width - pad - button, height - pad - scale(28), button, scale(28));
+    at(INSTRUCTION, pad, pad + scale(23), width - 3 * pad - button, scale(28));
+    at(REVISE, width - pad - button, pad + scale(23), button, scale(28));
+    at(STATUS, pad, pad + scale(60), width - 2 * pad, scale(36));
+    at(WORKING, pad, pad + scale(98), width - 2 * pad, scale(2));
+    at(RESULT, pad, pad + scale(100), width - 2 * pad, height - pad * 3 - scale(128));
+    at(REPLACE, width - 2 * pad - 2 * button, height - pad - scale(28), button, scale(28));
+    at(STOP, width - pad - button, height - pad - scale(28), button, scale(28));
 }
 
 fn show_status(text: &str) {
@@ -257,6 +263,17 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
     match m {
         WM_CREATE => create(w),
         WM_SIZE => layout(w),
+        WM_DPICHANGED => {
+            let dpi = wp & 0xFFFF;
+            DPI.store(dpi as i32, Ordering::Relaxed);
+            let (old, font) = (send(item(STATUS), WM_GETFONT, 0, 0) as H, app::ui_font(dpi as u32, false));
+            controls(w).for_each(|c| {
+                send(c, WM_SETFONT, font as usize, 0);
+            });
+            DeleteObject(old);
+            place(w, &*(lp as *const Rect));
+            layout(w); // also when that place is as large as before
+        }
         WM_COMMAND => match (wp & 0xFFFF) as u16 {
             REVISE => start(),
             REPLACE => replace(),
