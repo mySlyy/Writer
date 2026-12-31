@@ -202,6 +202,32 @@ pub struct OpenFile {
     pub flags_ex: u32,
 }
 
+/// FINDREPLACEW: what a Find or Replace dialog shows and writes back.
+#[repr(C)]
+pub struct FindReplace {
+    pub size: u32,
+    pub owner: H,
+    pub instance: H,
+    pub flags: u32,
+    pub what: *mut u16,
+    pub with: *mut u16,
+    pub what_size: u16,
+    pub with_size: u16,
+    pub data: isize,
+    pub hook: H,
+    pub template: *const u16,
+}
+
+/// FINDTEXTEXW: where to look for what, and where it was.
+#[repr(C)]
+pub struct FindText {
+    pub range: Range,
+    pub text: *const u16,
+    pub found: Range,
+}
+
+const _: () = assert!(size_of::<FindReplace>() == 80 && size_of::<FindText>() == 24);
+
 #[repr(C)]
 pub struct DocInfo {
     pub size: i32,
@@ -301,6 +327,7 @@ extern "system" {
         param: H,
     ) -> H;
     pub fn DefWindowProcW(w: H, m: u32, wp: usize, lp: isize) -> isize;
+    pub fn RegisterWindowMessageW(name: *const u16) -> u32;
     pub fn GetMessageW(m: *mut Msg, w: H, a: u32, b: u32) -> i32;
     pub fn PeekMessageW(m: *mut Msg, w: H, a: u32, b: u32, remove: u32) -> i32;
     pub fn TranslateMessage(m: *const Msg) -> i32;
@@ -451,6 +478,8 @@ extern "system" {
 extern "system" {
     pub fn GetOpenFileNameW(o: *mut OpenFile) -> i32;
     pub fn GetSaveFileNameW(o: *mut OpenFile) -> i32;
+    pub fn FindTextW(f: *mut FindReplace) -> H;
+    pub fn ReplaceTextW(f: *mut FindReplace) -> H;
 }
 
 #[link(name = "shell32")]
@@ -651,6 +680,7 @@ pub const EN_CHANGE: u32 = 0x300;
 pub const EN_LINK: u32 = 0x70B;
 pub const EM_SETSEL: u32 = 0xB1;
 pub const EM_REPLACESEL: u32 = 0xC2;
+pub const EM_SCROLLCARET: u32 = 0xB7;
 pub const EM_SETLIMITTEXT: u32 = 0xC5;
 pub const EM_SETREADONLY: u32 = 0xCF;
 pub const EM_EXGETSEL: u32 = 0x434;
@@ -668,6 +698,7 @@ pub const EM_SETOLECALLBACK: u32 = 0x446;
 pub const EM_GETTEXTRANGE: u32 = 0x44B;
 pub const EM_SETBKGNDCOLOR: u32 = 0x443;
 pub const EM_SETRECT: u32 = 0xB3;
+pub const EM_FINDTEXTEXW: u32 = 0x47C;
 pub const EM_PASTESPECIAL: u32 = 0x440;
 pub const EM_REDO: u32 = 0x454;
 pub const EM_SETTEXTEX: u32 = 0x461;

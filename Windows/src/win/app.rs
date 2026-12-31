@@ -2,7 +2,7 @@
 //! brand's colours, the splitter, the page preview, the menus and their shortcuts.
 
 use super::look::{self, *};
-use super::{assist, file, net, page, settings, sys::*};
+use super::{assist, file, find, net, page, settings, sys::*};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use writer::brand::{readable, rgb, Brand, BrandStore};
@@ -26,10 +26,14 @@ const COPY: u16 = 13;
 const PASTE: u16 = 14;
 const DELETE: u16 = 15;
 const SELECT_ALL: u16 = 16;
+const FIND: u16 = 17;
+const FIND_NEXT: u16 = 18;
+const FIND_PREVIOUS: u16 = 19;
 const REVISE: u16 = 20;
 const ABOUT: u16 = 21;
 const NEXT_PANE: u16 = 22;
 const PREVIOUS_PANE: u16 = 23;
+const REPLACE: u16 = 24;
 const BRANDS: u16 = 30;
 const APPLY: u16 = 31;
 
@@ -168,6 +172,10 @@ fn message_loop() -> u32 {
         k(ctrl, b'V' as u16, PASTE),
         k(shift, 0x2D, PASTE), // VK_INSERT
         k(ctrl | shift, b'Z' as u16, REDO),
+        k(ctrl, b'F' as u16, FIND),
+        k(0, 0x72, FIND_NEXT), // VK_F3
+        k(shift, 0x72, FIND_PREVIOUS),
+        k(ctrl, b'H' as u16, REPLACE),
         k(ctrl | shift, b'H' as u16, REVISE),
         k(0, 0x75, NEXT_PANE), // VK_F6
         k(shift, 0x75, PREVIOUS_PANE),
@@ -276,6 +284,10 @@ fn menu() -> H {
             (DELETE, "&Delete\tDel"),
             (0, ""),
             (SELECT_ALL, "Select &All\tCtrl+A"),
+            (0, ""),
+            (FIND, "&Find...\tCtrl+F"),
+            (FIND_NEXT, "Find &Next\tF3"),
+            (REPLACE, "R&eplace...\tCtrl+H"),
         ],
     );
     app().edit_menu.set(edit);
@@ -717,6 +729,8 @@ fn command(id: u16, code: u32) {
             send(a.window.get(), WM_CLOSE, 0, 0);
         }
         UNDO..=SELECT_ALL => edit(id),
+        FIND | REPLACE => find::show(id == REPLACE),
+        FIND_NEXT | FIND_PREVIOUS => find::next(id == FIND_NEXT),
         REVISE => assist::show(),
         ABOUT => {
             let about = format!(
@@ -905,6 +919,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             file::finish();
             PostQuitMessage(0);
         }
+        _ if find::is_message(m) => find::pressed(),
         _ => return DefWindowProcW(w, m, wp, lp),
     }
     0

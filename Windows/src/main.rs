@@ -12,6 +12,7 @@ mod win {
     pub mod app;
     pub mod assist;
     pub mod file;
+    pub mod find;
     pub mod look;
     pub mod net;
     pub mod page;
