@@ -44,6 +44,8 @@ fn fingerprints() {
 #[test]
 fn what_is_not_text_is_refused() {
     assert_eq!(decode(b"PK\x03\x04\0\0"), Err(Problem::NotText), "NUL bytes without a UTF-16 mark");
+    let picture = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+    assert_eq!(decode(picture), Err(Problem::NotText), "nor is it left to the app's code page");
     assert_eq!(decode(b"\xFF\xFEa\0b"), Err(Problem::NotText), "odd UTF-16 length");
     assert_eq!(decode(b"\xFF\xFE\x00\xD8a\0"), Err(Problem::NotText), "lone surrogate");
     assert_eq!(decode(b"\xFF\xFEa\0\0\0"), Err(Problem::NotText), "NUL character");
@@ -93,6 +95,12 @@ fn json_reads_and_writes() {
     for bad in ["", "{", "[1,]", "{\"a\" 1}", "\"a\u{1}\"", "1 2", "nul", "[1] x"] {
         assert_eq!(Json::parse(bad), None, "{bad:?}");
     }
+    for bad in ["{\"a\":1 \"b\":2}", "[1 2]", "{a\":1}", "\"abc", "\"\\ud83d\\u0041\""] {
+        assert_eq!(Json::parse(bad), None, "{bad:?}");
+    }
+    let nested = |n: usize| "{\"a\":".repeat(n) + "1" + &"}".repeat(n);
+    assert!(Json::parse(&nested(63)).is_some() && Json::parse(&nested(64)).is_none());
+    assert_eq!(obj([("a", Json::Arr(vec![])), ("n", Json::Num(0.0))]).to_pretty(), "{\n  \"a\" : [],\n  \"n\" : 0\n}");
     let deep = |n: usize| "[".repeat(n) + &"]".repeat(n);
     assert!(Json::parse(&deep(64)).is_some());
     assert_eq!(Json::parse(&deep(65)), None, "too deep");
@@ -220,6 +228,7 @@ fn pictures() {
 fn data_urls() {
     assert_eq!(rtf::data_url("data:image/png;base64,iVBORw0KGgo=").unwrap(), b"\x89PNG\r\n\x1a\n");
     assert_eq!(rtf::data_url("data:text/plain,a%20b").unwrap(), b"a b");
+    assert_eq!(rtf::data_url("data:text/plain;base64,QUJD").unwrap(), b"ABC", "no padding");
     assert_eq!(rtf::data_url("data:image/png;base64,!!"), None);
     assert_eq!(rtf::percent_decoded("my%20logo%zz.png%"), "my logo%zz.png%");
 }
@@ -337,6 +346,65 @@ fn rtf_page() {
     assert!(doc.contains("\\pngblip"));
 }
 
+/// Lists, pictures, links, quotes and tables, each on a page of its own, by what RichEdit is to show.
+#[test]
+fn rtf_blocks() {
+    let look = Look::of(None, 9000);
+    let page = |html: &str| rtf::document(html, &look, &mut |_| Picture::new(png(10, 10)));
+    let count = |doc: &str, what: &str| doc.matches(what).count();
+
+    let doc = page("<ol start=\"3\"><li>c</li><li>d</li></ol><ul><li>e</li></ul>");
+    assert!(doc.contains("3.\\tab c\\par") && doc.contains("4.\\tab d\\par"), "{doc}");
+    assert_eq!(count(&doc, "\\u8226?"), 1, "a bullet for the other list only: {doc}");
+    let doc = page("<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul><p>d</p>");
+    let spaces: Vec<&str> = doc.split("\\pard\\sb").skip(1).filter_map(|p| p.split('\\').next()).collect();
+    assert_eq!(spaces, ["225", "0", "0", "225"], "space around the outer list only: {doc}");
+    assert!(page("<ul><li>a</li></ul><hr>").contains("\\sl-225"), "and below it, whatever follows");
+    let task = |checked: &str| page(&format!("<ul><li class=\"task\"><input{checked}> a</li></ul>"));
+    assert!(task(" checked").contains("\\u9745?") && !task(" checked").contains("\\u9744?"));
+    assert!(task("").contains("\\u9744?") && !task("").contains("\\u9745?"));
+
+    let own_size = "\\picwgoal150\\pichgoal150";
+    let doc = page("<p><img src=\"a.png\"></p>");
+    assert!(doc.contains(own_size), "{doc}");
+    let doc = page("<header><img src=\"logo.png\"></header><p><img src=\"a.png\"></p>");
+    assert!(doc.contains("\\picwgoal540\\pichgoal540"), "the logo is 36 px high: {doc}");
+    assert!(doc.contains(own_size), "a picture after it is not: {doc}");
+
+    for (href, close) in [("https://x.org", "x}}}}\\par"), ("file:///x", "\\cf3 x}\\par")] {
+        let doc = page(&format!("<p><a href=\"{href}\">x</a></p>"));
+        assert!(doc.contains(close) && count(&doc, "{") == count(&doc, "}"), "{doc}");
+    }
+
+    let doc = page("<blockquote><p>a</p><blockquote><p>b</p></blockquote></blockquote>");
+    let edges = |row: &str| [row.contains("\\trleft0\\"), row.contains("\\trleft240\\"), row.contains("\\cellx9000\n")];
+    let rows: Vec<[bool; 3]> = doc.split("\\trowd").skip(1).map(edges).collect();
+    assert_eq!(rows, [[true, false, true], [false, true, true]], "both end at the page's edge: {doc}");
+    assert!(
+        page("<h2>a</h2>").contains("\\sl0\\keepn")
+            && !page("<blockquote><h2>a</h2></blockquote>").contains("\\sl0\\keepn")
+    );
+
+    // Rows of different lengths, the header shaded, cells without an alignment on the left, no paragraph of its own
+    // before the table, and the text after it in full.
+    let doc = page("<table><tr><th>a</th></tr><tr><td>b</td><td>c</td></tr></table><p>d\ne</p>");
+    assert!(doc.contains("\\fs22\\cf1\n\\trowd") && doc.contains("d e\\par"), "{doc}");
+    assert_eq!((count(&doc, "\\clcbpat2"), count(&doc, "\\cellx"), count(&doc, "\\ql")), (1, 3, 3), "{doc}");
+    assert!(!doc.contains("\\sl-0"), "no space, no paragraph for it: {doc}");
+    assert_eq!(count(&doc, "\\par\n"), 2, "the one that ends the table and the text: {doc}");
+
+    let doc = page("<footer><div>a</div><div>b</div><div>c</div></footer><p>d\ne</p>");
+    for (align, end, text) in [("\\ql", 3000, "a"), ("\\qc", 6000, "b"), ("\\qr", 9000, "c")] {
+        assert!(doc.contains(&format!("\\cellx{end}")), "{doc}");
+        assert!(
+            doc.contains(&format!("\\pard\\intbl{align}\\sb120\\sa0\\plain\\fs22\\cf1 \\fs15\\cf8 {text}\\cell")),
+            "{doc}"
+        );
+    }
+    assert!(doc.contains("\\keepn\\fs2\\par\n\\trowd\\trgaph0\\clbrdrt") && doc.contains("d e\\par"), "{doc}");
+    assert_eq!(count(&doc, "\\par\n"), 2, "the space above it and the text: {doc}");
+}
+
 /// Pictures beside the document or on a drive. Never a server share or a device path: Windows would open those
 /// over SMB and send this user's credentials to whoever a document names.
 #[test]
@@ -356,6 +424,7 @@ fn local_picture_paths() {
         r"\\?\C:\x.png",
         r"\\.\pipe\x",
         "/root.png",
+        "C:",
         "C:logo.png",
         "file://server/share/a.png",
         "x:y.png",
@@ -379,6 +448,13 @@ fn pdf_author_blanked() {
     let mut hex = b"endstream\n<< /Author <FEFF0041> /Title (t) >>".to_vec();
     assert!(rtf::blank_pdf_author(&mut hex));
     assert_eq!(hex, b"endstream\n<<                    /Title (t) >>");
+    let mut close = b"endstream\n<</Author<FEFF>/Title(t)>>".to_vec();
+    assert!(rtf::blank_pdf_author(&mut close));
+    assert_eq!(close, b"endstream\n<<             /Title(t)>>", "nothing after it");
+    for other in [&b"endstream\n<< /Author <FEFF"[..], b"endstream\n<< /Author 5 0 R >>", b"endstream\n<< /Author"] {
+        let mut pdf = other.to_vec();
+        assert!(!rtf::blank_pdf_author(&mut pdf) && pdf == other);
+    }
     let mut open = b"endstream\n<< /Author (no end >>".to_vec();
     assert!(!rtf::blank_pdf_author(&mut open));
     assert_eq!(open, b"endstream\n<< /Author (no end >>", "left as it is");

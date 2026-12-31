@@ -1,6 +1,6 @@
 //! WriterKit's MarkdownTests, the same inputs and expectations.
 
-use writer::markdown::{html, inline, marks, Mark};
+use writer::markdown::{changed, html, inline, marks, Mark, Marked};
 
 #[test]
 fn headings_paragraphs_and_rules() {
@@ -107,6 +107,84 @@ fn deep_nesting_and_placeholders() {
     assert_eq!(inline("[a\u{1}b](c)"), "<a href=\"c\">a\u{FFFD}b</a>");
 }
 
+/// Not in the Swift tests: the edges of each pattern of Markdown.swift, what just matches it and what just does not.
+#[test]
+fn edges_of_the_block_rules() {
+    for (text, expected) in [
+        ("   ## Two", "<h2>Two</h2>\n"),
+        ("    ## Two", "<p>    ## Two</p>\n"),
+        ("###### Six", "<h6>Six</h6>\n"),
+        ("####### Seven", "<p>####### Seven</p>\n"),
+        ("# C#", "<h1>C#</h1>\n"),
+        ("- - -", "<hr>\n"),
+        ("   ___", "<hr>\n"),
+        ("--", "<p>--</p>\n"),
+        ("-a-b-", "<p>-a-b-</p>\n"),
+        ("a|b", "<p>a|b</p>\n"),
+        ("a|b\n-|x", "<p>a|b\n-|x</p>\n"),
+        ("a|b\n-|-x", "<p>a|b\n-|-x</p>\n"),
+        ("a|b\n-|-", "<table>\n<thead>\n<tr><th>a</th><th>b</th></tr>\n</thead>\n<tbody>\n</tbody>\n</table>\n"),
+        ("* a", "<ul>\n<li>a</li>\n</ul>\n"),
+        ("+ a", "<ul>\n<li>a</li>\n</ul>\n"),
+        ("-a", "<p>-a</p>\n"),
+        ("1. a", "<ol>\n<li>a</li>\n</ol>\n"),
+        ("0) a", "<ol start=\"0\">\n<li>a</li>\n</ol>\n"),
+        ("12  a", "<p>12  a</p>\n"),
+        ("1234567890. a", "<p>1234567890. a</p>\n"),
+        ("- a\n\n- b", "<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n"),
+        ("- a\n\n  b", "<ul>\n<li>a\n<p>b</p>\n</li>\n</ul>\n"),
+        ("- a\n\nb", "<ul>\n<li>a</li>\n</ul>\n<p>b</p>\n"),
+        ("- [ ]", "<ul>\n<li>[ ]</li>\n</ul>\n"),
+        ("- [X] a", "<ul>\n<li class=\"task\"><input type=\"checkbox\" disabled checked> a</li>\n</ul>\n"),
+        ("~~~\na\n~~~", "<pre><code>a</code></pre>\n"),
+    ] {
+        assert_eq!(html(text), expected, "{text:?}");
+    }
+}
+
+/// The same for text within a line. What does not match stays as it was written.
+#[test]
+fn edges_of_the_inline_rules() {
+    for (text, expected) in [
+        ("[a]()", "[a]()"),
+        ("![a]()", "![a]()"),
+        ("<https://a.b c>", "&lt;<a href=\"https://a.b\">https://a.b</a> c&gt;"),
+        ("https://a.b`x`", "<a href=\"https://a.b\">https://a.b</a><code>x</code>"),
+        ("(https://a.b)", "(<a href=\"https://a.b\">https://a.b</a>)"),
+        ("a~~b~~c", "a<del>b</del>c"),
+        ("**two words**", "<strong>two words</strong>"),
+        ("**a*b**", "<strong>a*b</strong>"),
+        ("*it* x**", "<em>it</em> x**"),
+    ] {
+        assert_eq!(inline(text), expected, "{text:?}");
+    }
+    for text in [
+        "``",
+        "`a",
+        "`a\nb`", // code: something between two backticks of one line
+        "xhttps://a.b",
+        "_https://a.b",
+        "/https://a.b",
+        "=https://a.b",
+        "https://",
+        "https://.", // bare URLs
+        "a**b** c",
+        "**b**c",
+        "a__b__ c",
+        "__b__c", // marks beside a letter
+        "** b**",
+        "**b **",
+        "* b*",
+        "*b *",
+        "~~ b~~", // marks beside a space
+        "**a\nb**",
+        "*a\nb*",
+        "*a*b*", // another line, another mark
+    ] {
+        assert_eq!(inline(text), text);
+    }
+}
+
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
@@ -134,6 +212,40 @@ fn editor_marks_with_richedit_line_ends() {
     assert_eq!(marks(&lf), marks(&cr));
 }
 
+/// The edges of the editor's patterns.
+#[test]
+fn edges_of_the_editor_marks() {
+    use Mark::*;
+    let cases: [(&str, &[Marked]); 14] = [
+        ("####### a", &[]),
+        ("#a", &[]),
+        ("\t- a", &[(0, 2, ListMarker)]),
+        ("* a", &[(0, 1, ListMarker)]),
+        ("+ a", &[(0, 1, ListMarker)]),
+        ("1 a", &[]),
+        (". a", &[]),
+        ("*a* _b_", &[(0, 3, Emphasis), (4, 7, Emphasis)]),
+        ("[a] (b)", &[]),
+        ("[](b)", &[(0, 5, Link)]),
+        ("`a\nb`", &[]),
+        ("``a`", &[(1, 4, Code)]),
+        ("`a`\nxy`\n`b`", &[(0, 3, Code), (8, 11, Code)]),
+        ("```\n\n```", &[(0, 8, Code)]),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(marks(&utf16(text)), expected, "{text:?}");
+    }
+}
+
+/// No more than the edit: a character typed between two marks leaves both as they are, and one typed into a row of the
+/// same character, where it could be any of them, is one character.
+#[test]
+fn an_edit_colours_no_more_than_it_must() {
+    let (before, after) = ((0, 3, Mark::Code), (3, 6, Mark::Code));
+    assert_eq!(changed((6, &[before, after]), (7, &[before, (4, 7, Mark::Code)]), (3, 3)), (3, 4));
+    assert_eq!(changed((3, &[]), (4, &[]), (3, 3)), (3, 4));
+}
+
 /// A long line without brackets or backticks (a data: picture, minified text) is coloured in one pass, not
 /// scanned again from every character: the editor colours after each pause in typing.
 #[test]
@@ -143,4 +255,68 @@ fn editor_marks_on_long_lines() {
     assert_eq!(marks(&picture), [(0, picture.len() - 1, Mark::Link)]);
     assert!(marks(&utf16(&"word ".repeat(40_000))).is_empty());
     assert!(started.elapsed().as_millis() < 1000, "{:?}", started.elapsed());
+}
+
+/// Colours only what an edit changed, and still ends with the colours of the whole text: for random edits, of texts
+/// full of marks, whatever colours the typed text brings along.
+#[test]
+fn an_edit_colours_only_what_changed() {
+    let paint = |colours: &mut [Vec<Mark>], (from, to): (usize, usize), marks: &[(usize, usize, Mark)]| {
+        colours[from..to].iter_mut().for_each(Vec::clear);
+        for &(f, t, m) in marks {
+            colours.iter_mut().take(t.min(to)).skip(f.max(from)).for_each(|c| c.push(m));
+        }
+    };
+    let parts = ["a", "aa", "*", "**", "`", "```", "\r", "# ", "> ", "- ", "[a](b)", "[", "](", ")", " ", "~~", "_"];
+    let mut seed = 7u64;
+    let mut random = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut least = 0;
+    for _ in 0..3000 {
+        let mut some = |most: usize| -> Vec<u16> {
+            (0..random(most)).flat_map(|_| parts[random(parts.len())].encode_utf16()).collect()
+        };
+        let old = some(40);
+        let was = marks(&old);
+        let mut colours = vec![vec![]; old.len()];
+        paint(&mut colours, (0, old.len()), &was);
+        let (mut new, mut untouched) = (old.clone(), (usize::MAX, usize::MAX));
+        for typed in [some(3), some(3), some(2)] {
+            let at = random(new.len() + 1);
+            let end = at + random(4).min(new.len() - at);
+            untouched = (untouched.0.min(at), untouched.1.min(new.len() - end));
+            new.splice(at..end, typed.iter().copied());
+            colours.splice(at..end, typed.iter().map(|_| vec![Mark::Heading]));
+        }
+        let now = marks(&new);
+        let range = changed((old.len(), &was), (new.len(), &now), untouched);
+        paint(&mut colours, range, &now);
+        let mut whole = vec![vec![]; new.len()];
+        paint(&mut whole, (0, new.len()), &now);
+        assert_eq!(colours, whole, "{} -> {}", String::from_utf16_lossy(&old), String::from_utf16_lossy(&new));
+        least += usize::from(range.1 - range.0 < new.len());
+    }
+    assert!(least > 1500, "most edits leave some of the text alone: {least}");
+    // One letter in a long text, inside a mark and outside of one.
+    let text: Vec<u16> = "a **b** c\r".repeat(100).encode_utf16().collect();
+    let (now, long) = (marks(&text), text.len());
+    assert_eq!(changed((long, &now), (long, &now), (504, long - 505)), (504, 505));
+    assert_eq!(changed((long, &now), (long, &now), (500, long - 501)), (500, 501));
+}
+
+/// A long line of openings without an end, as in pasted data, is read once. Read to its end again from each of them,
+/// one of these took minutes.
+#[test]
+fn openings_without_an_end_take_no_time() {
+    let start = std::time::Instant::now();
+    for opening in ["~~a ", "**a ", "__a ", "[a ", "![a ", "[a](", "[a](b \"c ", "<https://a", "*a", "`"] {
+        let text = opening.repeat(200_000 / opening.len());
+        html(&text);
+        marks(&text.encode_utf16().collect::<Vec<u16>>());
+    }
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }

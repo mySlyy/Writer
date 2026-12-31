@@ -1,7 +1,7 @@
 //! The page: the preview (RichEdit showing the RTF of the branded page), its pictures and links, the fonts that
 //! ship with the app, and the A4 PDF with the brand's header and footer on every page.
 
-use super::app::{app, brand, dpi, markdown, rich_text, scale};
+use super::app::{app, brand, dpi, markdown, rich_length, rich_text, scale};
 use super::file::{self, known, FOLDERID_DOWNLOADS};
 use super::{net, sys::*};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -68,15 +68,36 @@ fn page_rtf(brand: Option<&Brand>, width: i32, framed: bool) -> String {
     })
 }
 
+/// How much larger a pane shows its text, as a fraction. 0, 0: not at all.
+pub fn zoom(pane: H) -> (u32, u32) {
+    let (mut n, mut d) = (0, 0);
+    send(pane, EM_GETZOOM, &mut n as *mut u32 as usize, &mut d as *mut u32 as isize);
+    (n, d)
+}
+
 /// Lays the page out again, keeping the scroll position.
 pub fn render() {
+    show();
+    // The scroll bar comes or goes with the new text, and takes its room from the page.
+    if preview_width() != app().laid_out.get() {
+        show();
+    }
+    // Narrower pictures can take it away again: then the page stays as narrow as it fits beside the bar.
+    if preview_width() < app().laid_out.get() {
+        show();
+    }
+}
+
+fn show() {
     let (preview, width) = (app().preview.get(), preview_width());
     app().laid_out.set(width);
     let rtf = page_rtf(brand().as_ref(), width, true);
-    let mut scroll = [0i32; 2];
+    // A new text takes the control back to its own size.
+    let (mut scroll, (n, d)) = ([0i32; 2], zoom(preview));
     send(preview, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
     send(preview, WM_SETREDRAW, 0, 0);
     set_rtf(preview, &rtf);
+    send(preview, EM_SETZOOM, n as usize, d as isize);
     send(preview, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
     send(preview, WM_SETREDRAW, 1, 0);
     unsafe { InvalidateRect(preview, null(), 1) };
@@ -224,8 +245,7 @@ pub fn export() {
         chrg: Range { min: 0, max: -1 },
     };
     let rc = fr.rc;
-    // Characters as ranges count them (paragraph ends once, not as CR LF): GTL_PRECISE | GTL_NUMCHARS.
-    let length = send(body, EM_GETTEXTLENGTHEX, [10u32, 1200].as_ptr() as usize, 0) as i32;
+    let length = rich_length(body) as i32;
     let story = rich_text(body, 4, length as usize);
     let mut starts = Vec::from([0]);
     // The first page with a row taller than a page (rows are never split): what does not fit is cut off.

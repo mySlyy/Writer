@@ -46,6 +46,7 @@ their own:
 | `scripts\check_documents.py recovery` | text after a crash |
 | `scripts\check_documents.py exports` | PDF export, read with pypdfium2 where that is installed; not in CI |
 | `scripts\check_look.py` | light, dark and a contrast theme, and pictures of every window (needs Pillow) |
+| `scripts\check_scale.py` | every window at 100 to 200 percent, as on a screen of another scale |
 
 ## Layout
 

@@ -6,7 +6,7 @@ use super::{assist, file, find, net, page, settings, sys::*};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use writer::brand::{readable, rgb, Brand, BrandStore};
-use writer::markdown::{marks, Mark};
+use writer::markdown::{changed, marks, Mark, Marked};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -42,6 +42,8 @@ const RECOVERY_TIMER: usize = 2;
 const LAYOUT_TIMER: usize = 3;
 /// A picture arrived from the web (lParam: Box<(String, Option<Vec<u8>>)>).
 pub const WM_PICTURE: u32 = WM_APP + 1;
+/// Debug builds only, posted by scripts/check_scale.py: WM_DPICHANGED, which Windows takes from no other program.
+const WM_TEST_DPI: u32 = WM_APP + 6;
 
 /// The window's state. Only the UI thread touches it; every field is a Cell, so a control's notification arriving
 /// while a message to it is being handled can never alias a mutable borrow.
@@ -65,6 +67,12 @@ pub struct App {
     pub dirty: Cell<bool>,
     /// The text as last read or saved, as a fingerprint: undoing back to it leaves no unsaved changes.
     pub saved: Cell<u64>,
+    /// The colouring of the editor: the text's length and marks when it was last coloured, and how much of its start
+    /// and end nobody touched since. Anything but typing touches all of it: what it puts in brings its own colours.
+    coloured: RefCell<(usize, Vec<Marked>)>,
+    untouched: Cell<(usize, usize)>,
+    /// How long the last colouring and page took. The next wait for a pause in typing that long.
+    slow: Cell<u32>,
     /// Changes the app makes itself (loading, colouring) are not edits.
     pub quiet: Cell<bool>,
     pub store: RefCell<BrandStore>,
@@ -114,6 +122,9 @@ pub fn run() -> u32 {
         stamp: Cell::new(None),
         dirty: Cell::new(false),
         saved: Cell::new(writer::text::fingerprint(&[])),
+        coloured: RefCell::new((0, Vec::new())),
+        untouched: Cell::new((0, 0)),
+        slow: Cell::new(0),
         quiet: Cell::new(false),
         store: RefCell::new(BrandStore::default()),
         store_stamp: Cell::new(None),
@@ -144,9 +155,7 @@ pub fn run() -> u32 {
         return 1;
     }
     // The designed size, but no bigger than the screen it opens on, and all of the window on that screen.
-    let (r, mut screen) = (rect(window, GetWindowRect), MonitorInfo { size: 40, ..Default::default() });
-    unsafe { GetMonitorInfoW(MonitorFromWindow(window, 2), &mut screen) }; // MONITOR_DEFAULTTONEAREST
-    let work = screen.work;
+    let (r, work) = (rect(window, GetWindowRect), work_area(window));
     let (sx, sy) = (scale(1100).min(work.right - work.left), scale(720).min(work.bottom - work.top));
     let (x, y) = (r.left.min(work.right - sx).max(work.left), r.top.min(work.bottom - sy).max(work.top));
     unsafe { SetWindowPos(window, null_mut(), x, y, sx, sy, 0x4) }; // SWP_NOZORDER
@@ -183,6 +192,10 @@ fn message_loop() -> u32 {
     let table = unsafe { CreateAcceleratorTableW(keys.as_ptr(), keys.len() as i32) };
     let mut msg: Msg = unsafe { core::mem::zeroed() };
     while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
+        if cfg!(debug_assertions) && msg.message == WM_TEST_DPI {
+            send(msg.hwnd, WM_DPICHANGED, msg.wp, msg.lp);
+            continue;
+        }
         let root = unsafe { GetAncestor(msg.hwnd, 2) }; // GA_ROOT
         if root == a.window.get() {
             if unsafe { TranslateAcceleratorW(root, table, &msg) } != 0 || toolbar_tab(&msg) {
@@ -194,12 +207,32 @@ fn message_loop() -> u32 {
             }
             continue;
         }
+        let before = types(&msg).then(|| (a.untouched.get(), selection()));
         unsafe {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if let (Some((untouched, was)), (0, 0)) = (before, a.untouched.get()) {
+            let (now, length) = (selection(), rich_length(msg.hwnd));
+            let start = was.min.min(now.min) as usize;
+            a.untouched.set((untouched.0.min(start), untouched.1.min(length.saturating_sub(now.max as usize))));
+        }
     }
     msg.wp as u32
+}
+
+/// Whether a message types or deletes in the editor. Then only the text from the old selection to the new changes.
+fn types(msg: &Msg) -> bool {
+    const RETURN: usize = 13;
+    let key = msg.message == WM_KEYDOWN && [8, 0x2E].contains(&msg.wp); // VK_BACK, VK_DELETE
+    msg.hwnd == app().editor.get() && (key || msg.message == WM_CHAR && (msg.wp >= 32 || msg.wp == RETURN))
+}
+
+/// The editor's selection.
+pub fn selection() -> Range {
+    let mut range = Range::default();
+    send(app().editor.get(), EM_EXGETSEL, 0, &mut range as *mut Range as isize);
+    range
 }
 
 /// A multi-line box asks for every key, so IsDialogMessage leaves Tab to it and focus stays there. Tab and Shift+Tab
@@ -318,6 +351,7 @@ fn create(window: H) {
     let preview = child("RICHEDIT50W", "", rich | ES_READONLY, 0);
     a.editor.set(editor);
     a.preview.set(preview);
+    zoom_panes(unsafe { GetDpiForSystem() }, a.dpi.get());
     send(editor, EM_EXLIMITTEXT, 0, 0x7FFF_FFFE);
     send(editor, EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
     send(editor, EM_SETOLECALLBACK, 0, &EDITOR_CALLBACK as *const &OleCallback as isize);
@@ -423,6 +457,35 @@ pub fn ui_font(dpi: u32, heading: bool) -> H {
     }
 }
 
+/// Where a window of this size opens: a little into the main window, and all of it on that window's screen, whose
+/// size is its largest.
+pub fn beside((width, height): (i32, i32), by: i32) -> (i32, i32, i32, i32) {
+    let (main, work) = (rect(app().window.get(), GetWindowRect), work_area(app().window.get()));
+    let (width, height) = (width.min(work.right - work.left), height.min(work.bottom - work.top));
+    let x = (main.left + scale(by)).min(work.right - width).max(work.left);
+    (x, (main.top + scale(by)).min(work.bottom - height).max(work.top), width, height)
+}
+
+/// The screen a window is on, without the taskbar.
+pub fn work_area(w: H) -> Rect {
+    let mut screen = MonitorInfo { size: 40, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(w, 2), &mut screen) }; // MONITOR_DEFAULTTONEAREST
+    screen.work
+}
+
+/// The text of both panes from the scale `from` to the scale `to`. Their control draws at the scale of the first
+/// screen, wherever the window is; its zoom makes up for that, times what the user zoomed with Ctrl and the wheel.
+fn zoom_panes(from: u32, to: u32) {
+    for pane in [app().editor.get(), app().preview.get()] {
+        let (n, d) = match page::zoom(pane) {
+            (_, 0) => (to, from),
+            (n, d) => (n * to, d * from),
+        };
+        let common = (1..=n.min(d)).rev().find(|c| n % c == 0 && d % c == 0).unwrap_or(1);
+        send(pane, EM_SETZOOM, (n / common) as usize, (d / common) as isize);
+    }
+}
+
 /// Lays out the toolbar, the editor, the splitter and the preview.
 fn layout() {
     let a = app();
@@ -447,13 +510,16 @@ fn layout() {
     place(a.editor.get(), 0, bar + 1, left, height - bar - 1);
     place(a.preview.get(), left + gap, bar + 1, width - left - gap, height - bar - 1);
     // As NSTextView on macOS: an inset of 8 and the text container's 5 beside the text, 10 above it.
-    inset(a.editor.get(), scale(13), scale(10));
-    inset(a.preview.get(), scale(36), scale(28));
+    inset(a.editor.get(), 13, 10);
+    inset(a.preview.get(), 36, 28);
     unsafe { InvalidateRect(a.window.get(), null(), 1) };
 }
 
+/// Keeps a pane's text away from its edges. The control enlarges this with the text, whose zoom has the difference
+/// between the screens already (zoom_panes): it is in the first screen's scale.
 fn inset(w: H, x: i32, y: i32) {
-    let rc = rect(w, GetClientRect);
+    let (rc, dpi) = (rect(w, GetClientRect), unsafe { GetDpiForSystem() } as i32);
+    let (x, y) = (x * dpi / 96, y * dpi / 96);
     let r = Rect { left: x, top: y, right: (rc.right - x).max(x + 1), bottom: rc.bottom - y / 2 };
     send(w, EM_SETRECT, 0, &r as *const Rect as isize);
 }
@@ -542,7 +608,7 @@ pub fn save_brands() -> Result<(), String> {
 
 /// The brand or its use changed: colours and page again.
 pub fn changed_look() {
-    recolour();
+    recolour(true);
     page::render();
 }
 
@@ -550,6 +616,11 @@ pub fn changed_look() {
 pub fn editor_text() -> Vec<u16> {
     let ed = app().editor.get();
     rich_text(ed, 0, unsafe { GetWindowTextLengthW(ed) } as usize)
+}
+
+/// The length of a RichEdit's text as ranges count it: a paragraph ends once, not as CR LF.
+pub fn rich_length(w: H) -> usize {
+    send(w, EM_GETTEXTLENGTHEX, [10u32, 1200].as_ptr() as usize, 0) as usize // GTL_PRECISE | GTL_NUMCHARS
 }
 
 /// Up to `n` characters of a RichEdit; `flags` 4 (GT_RAWTEXT) keeps the marks of table rows and cells.
@@ -582,7 +653,7 @@ pub fn set_editor_text(text: &str) {
     send(a.editor.get(), 0x449, 0x11, &mut stream as *mut EditStream as isize); // EM_STREAMIN, SF_TEXT | SF_UNICODE
     send(a.editor.get(), EM_SETSEL, 0, 0);
     a.quiet.set(false);
-    recolour();
+    recolour(true);
     page::render();
 }
 
@@ -612,12 +683,18 @@ fn mark_colours() -> (u32, u32, u32) {
     (colorref(p), colorref(s), tint)
 }
 
-/// Colours the whole text again (marks span lines, as code fences do), outside undo, keeping selection and scroll.
-pub fn recolour() {
+/// Colours the text again, `whole` or what changed (marks span lines, as code fences do), outside undo, keeping selection
+/// and scroll. Setting 4,000 marks takes over half a second, so typing sets only those it changed.
+pub fn recolour(whole: bool) {
     let a = app();
     let (ed, doc) = (a.editor.get(), a.tom.get());
     let text = editor_text();
     let found = marks(&text);
+    let (length, old) = a.coloured.take();
+    let untouched = if whole { (0, 0) } else { a.untouched.get() };
+    let (start, end) = changed((length, &old), (text.len(), &found), untouched);
+    a.untouched.set((usize::MAX, usize::MAX));
+    let end = if end == text.len() { end + 1 } else { end }; // what is typed at the end takes the last mark's colours
     let (primary, secondary, tint) = mark_colours();
     a.quiet.set(true);
     // ITextDocument's Freeze (18) and Unfreeze (19), and Undo (22).
@@ -633,19 +710,18 @@ pub fn recolour() {
     };
     freeze(18);
     undo(-9999995); // tomSuspend
-    let (mut selection, mut scroll) = (Range::default(), [0i32; 2]);
-    send(ed, EM_EXGETSEL, 0, &mut selection as *mut Range as isize);
+    let (selection, mut scroll) = (selection(), [0i32; 2]);
     send(ed, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
-    let apply = |from: usize, to: isize, cf: &CharFormat| {
-        let r = Range { min: from as i32, max: to as i32 };
+    let apply = |from: usize, to: usize, cf: &CharFormat| {
+        let r = Range { min: from.max(start) as i32, max: to.min(end) as i32 };
         send(ed, EM_EXSETSEL, 0, &r as *const Range as isize);
         send(ed, EM_SETCHARFORMAT, 1, cf as *const CharFormat as isize); // SCF_SELECTION
     };
     let mut plain = char_format();
     plain.mask = 0x4000_0000 | 1 | CFM_BACKCOLOR; // CFM_COLOR | CFM_BOLD
     (plain.effects, plain.colour) = plain_text();
-    apply(0, -1, &plain);
-    for (from, to, mark) in found {
+    apply(start, end, &plain);
+    for &(from, to, mark) in found.iter().filter(|m| m.0 < end && m.1 > start) {
         let mut cf = char_format();
         cf.mask = 0x4000_0000 | 1;
         cf.colour = match mark {
@@ -657,8 +733,9 @@ pub fn recolour() {
             cf.mask |= CFM_BACKCOLOR;
             cf.back = tint;
         }
-        apply(from, to as isize, &cf);
+        apply(from, to, &cf);
     }
+    a.coloured.replace((text.len(), found));
     send(ed, EM_EXSETSEL, 0, &selection as *const Range as isize);
     send(ed, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
     undo(-9999994); // tomResume
@@ -759,8 +836,9 @@ fn command(id: u16, code: u32) {
                 a.dirty.set(true);
                 update_title();
             }
+            a.untouched.set((0, 0)); // more than this only if it was typed: message_loop
             file::touched();
-            unsafe { SetTimer(a.window.get(), RENDER_TIMER, 150, null_mut()) };
+            unsafe { SetTimer(a.window.get(), RENDER_TIMER, a.slow.get().max(150), null_mut()) };
         }
         _ => {}
     }
@@ -775,19 +853,18 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             SetTimer(w, LAYOUT_TIMER, 150, null_mut());
         }
         WM_DPICHANGED => {
-            a.dpi.set((wp & 0xFFFF) as u32);
+            let dpi = (wp & 0xFFFF) as u32;
+            zoom_panes(a.dpi.replace(dpi), dpi);
             let old = a.font.replace(ui_font(a.dpi.get(), false));
             // Every label and button has the new font before the old one goes; the panes keep their own.
-            let mut c = GetWindow(w, 5); // GW_CHILD
-            while !c.is_null() {
-                if c != a.editor.get() && c != a.preview.get() {
-                    send(c, WM_SETFONT, a.font.get() as usize, 1);
-                }
-                c = GetWindow(c, 2); // GW_HWNDNEXT
+            for c in controls(w).filter(|c| ![a.editor.get(), a.preview.get()].contains(c)) {
+                send(c, WM_SETFONT, a.font.get() as usize, 1);
             }
             DeleteObject(old);
-            let r = &*(lp as *const Rect);
-            SetWindowPos(w, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, 0x4 | 0x10);
+            place(w, &*(lp as *const Rect));
+            // Also when that place is as large as before, and Windows sends no WM_SIZE.
+            layout();
+            SetTimer(w, LAYOUT_TIMER, 150, null_mut());
         }
         WM_GETMINMAXINFO => {
             let info = lp as *mut [i32; 10];
@@ -858,9 +935,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_TIMER if wp == RENDER_TIMER => {
             KillTimer(w, RENDER_TIMER);
+            let start = GetTickCount64();
             file::compare_saved();
-            recolour();
+            recolour(false);
             page::render();
+            a.slow.set((GetTickCount64() - start) as u32);
         }
         WM_TIMER if wp == RECOVERY_TIMER => file::keep(),
         WM_TIMER if wp == LAYOUT_TIMER => {
@@ -903,7 +982,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
                 [w, settings::window(), assist::window()].into_iter().filter(|w| !w.is_null()).for_each(dress);
             }
             editor_look();
-            recolour();
+            recolour(true);
         }
         WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {

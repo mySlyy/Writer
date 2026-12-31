@@ -62,7 +62,7 @@ jobs:
           cargo build --locked
           python -m pip install --disable-pip-version-check pillow==12.1.1
           foreach ($check in "check_editing.py", "check_documents.py files", "check_documents.py recovery",
-              "check_look.py") {
+              "check_look.py", "check_scale.py") {
             $name, $part = $check -split " "
             python "scripts/$name" target/debug/Writer.exe @($part | Where-Object { $_ })
             if ($LASTEXITCODE) { exit 1 }

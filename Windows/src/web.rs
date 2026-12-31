@@ -267,7 +267,7 @@ pub fn resolve(base: &str, link: &str) -> Option<String> {
     }
     let path = path_of(base);
     let dir = &path[..path.rfind('/').map_or(0, |i| i + 1)];
-    let joined = format!("{}{link}", if dir.is_empty() { "/" } else { dir });
+    let joined = format!("{dir}{link}");
     let mut parts: Vec<&str> = Vec::new();
     for p in joined.split('/').skip(1) {
         match p {
