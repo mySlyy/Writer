@@ -2,6 +2,7 @@
 //! the selected brand's form: kept with Save; Active, New and Delete take effect at once). Esc closes it.
 
 use super::app::{self, app, scale};
+use super::look::*;
 use super::{assist, file, net, sys::*};
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
@@ -101,6 +102,10 @@ pub fn reveal(w: H) {
     }
 }
 
+pub fn window() -> H {
+    WINDOW.load(Ordering::Relaxed)
+}
+
 fn item(id: u16) -> H {
     unsafe { GetDlgItem(WINDOW.load(Ordering::Relaxed), id as i32) }
 }
@@ -137,7 +142,7 @@ fn create(w: H) {
     add(w, "STATIC", "Checking...", SS_NOPREFIX, HAVEN, (160, 76, 660, 20));
     // Alt and the underlined letter of a label go to its field (or the list), as in any Windows dialog.
     heading(w, "&BRANDS", (16, 110));
-    add(w, "LISTBOX", "", LBS_NOTIFY | WS_VSCROLL | tab, LIST, (16, 136, 190, 428));
+    add(w, "LISTBOX", "", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | tab, LIST, (16, 136, 190, 428));
     add(w, "BUTTON", "N&ew Brand", tab, NEW, (16, 572, 190, 28));
     let labels = [
         "&Name",
@@ -161,7 +166,7 @@ fn create(w: H) {
         let width = if (2..5).contains(&n) { 100 } else { 480 };
         add(w, "EDIT", "", ES_AUTOHSCROLL | tab, FIELDS[n], (340, y, width, 24));
         if (2..5).contains(&n) {
-            add(w, "STATIC", "", SS_NOTIFY, SWATCHES[n - 2], (448, y + 2, 20, 20));
+            add(w, "STATIC", "", SS_NOTIFY | WS_BORDER, SWATCHES[n - 2], (448, y + 2, 20, 20));
         }
         if n == 1 {
             // Next in the Tab order after the website it reads.
@@ -185,6 +190,7 @@ fn create(w: H) {
     }
     fill_list(None);
     show_form();
+    dress(w);
     // Keys go to a control from the start: the list, where a brand is chosen.
     unsafe { SetFocus(item(LIST)) };
     let status = w as usize;
@@ -413,8 +419,8 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
         }
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(lp as H) as u16;
-            // A switched-off field keeps Windows' grey; the footer boxes would otherwise take the labels' white.
-            if FIELDS.contains(&id) {
+            // A switched-off field: Windows' grey, or dark as the window behind it.
+            if FIELDS.contains(&id) && !dark() {
                 return DefWindowProcW(w, m, wp, lp);
             }
             let problem = id == ERROR && text_of(lp as H) != HINT;
@@ -425,16 +431,17 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
             } else {
                 INK
             };
-            let brush = label_colours(wp as H, text, if id == DIVIDER { RULE } else { WHITE });
-            if let Some(n) = SWATCHES.iter().position(|s| *s == id) {
-                return swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref));
-            }
-            return brush;
+            let plain = colours(wp as H, text, if id == DIVIDER { RULE } else { GROUND });
+            let swatches = SWATCHES.iter().position(|s| *s == id);
+            let filled = swatches.and_then(|n| swatch(n, rgb(&text_of(item(FIELDS[2 + n]))).map(colorref)));
+            return filled.unwrap_or(plain);
         }
-        WM_CTLCOLORBTN => return label_colours(wp as H, INK, WHITE),
+        WM_CTLCOLORBTN => return colours(wp as H, INK, GROUND),
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => return colours(wp as H, INK, FIELD),
+        WM_ERASEBKGND => return erase(w, wp as H, GROUND),
         WM_NOTIFY => {
             let id = GetDlgCtrlID(core::ptr::read_unaligned(lp as *const NmHdr).from) as u16;
-            if let Some(r) = draw_button(lp, id == SAVE, id == DELETE, WHITE) {
+            if let Some(r) = draw_button(lp, id == SAVE, id == DELETE, GROUND) {
                 return r;
             }
         }
@@ -467,8 +474,8 @@ pub unsafe extern "system" fn settings_proc(w: H, m: u32, wp: usize, lp: isize) 
     0
 }
 
-/// The swatch's brush for a colour (the last one deleted); the window's for none.
-fn swatch(n: usize, colour: Option<u32>) -> isize {
+/// The swatch's brush for a colour (the last one deleted); None for none.
+fn swatch(n: usize, colour: Option<u32>) -> Option<isize> {
     static BRUSHES: [AtomicPtr<core::ffi::c_void>; 3] =
         [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())];
     let new = colour.map_or(null_mut(), |c| unsafe { CreateSolidBrush(c) });
@@ -476,9 +483,5 @@ fn swatch(n: usize, colour: Option<u32>) -> isize {
     if !old.is_null() {
         unsafe { DeleteObject(old) };
     }
-    if new.is_null() {
-        unsafe { GetSysColorBrush(COLOR_WINDOW) as isize }
-    } else {
-        new as isize
-    }
+    colour.map(|_| new as isize)
 }

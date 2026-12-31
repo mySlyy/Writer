@@ -567,6 +567,14 @@ pub fn default_brand() -> String {
     }
 }
 
+/// A number in the registry.
+pub fn number(path: &str, name: &str) -> Option<u32> {
+    let (mut value, mut n) = (0u32, 4u32);
+    let into = &mut value as *mut u32 as H;
+    let rc = unsafe { RegGetValueW(HKCU, key(path).as_ptr(), wide(name).as_ptr(), 0x10, null_mut(), into, &mut n) };
+    (rc == 0).then_some(value) // 0x10: RRF_RT_REG_DWORD
+}
+
 pub fn set_default_brand(id: &str) {
     registry(KEY, "DefaultBrand", id);
 }

@@ -61,6 +61,16 @@ pub struct MonitorInfo {
 
 #[repr(C)]
 #[derive(Default)]
+pub struct MenuBarInfo {
+    pub size: u32,
+    pub bar: Rect,
+    pub menu: usize,
+    pub window: usize,
+    pub focused: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
 pub struct ScrollInfo {
     pub size: u32,
     pub mask: u32,
@@ -238,6 +248,7 @@ extern "system" {
     pub fn ExitProcess(code: u32) -> !;
     pub fn GetModuleHandleW(name: *const u16) -> H;
     pub fn GetModuleFileNameW(module: H, buf: *mut u16, len: u32) -> u32;
+    pub fn GetProcAddress(module: H, name: *const u8) -> H;
     pub fn LoadLibraryExW(name: *const u16, file: H, flags: u32) -> H;
     pub fn SetDefaultDllDirectories(flags: u32) -> i32;
     pub fn GetCommandLineW() -> *const u16;
@@ -312,6 +323,12 @@ extern "system" {
     pub fn GetWindowTextLengthW(w: H) -> i32;
     pub fn GetClientRect(w: H, r: *mut Rect) -> i32;
     pub fn GetWindowRect(w: H, r: *mut Rect) -> i32;
+    pub fn RedrawWindow(w: H, r: *const Rect, region: H, flags: u32) -> i32;
+    pub fn GetClassNameW(w: H, name: *mut u16, n: i32) -> i32;
+    pub fn GetWindowDC(w: H) -> H;
+    pub fn ReleaseDC(w: H, dc: H) -> i32;
+    pub fn GetMenuBarInfo(w: H, object: i32, item: i32, info: *mut MenuBarInfo) -> i32;
+    pub fn GetMenuStringW(m: H, item: u32, text: *mut u16, n: i32, flags: u32) -> i32;
     pub fn InvalidateRect(w: H, r: *const Rect, erase: i32) -> i32;
     pub fn SetFocus(w: H) -> H;
     pub fn GetFocus() -> H;
@@ -420,6 +437,16 @@ extern "system" {
     pub fn EndPage(dc: H) -> i32;
 }
 
+#[link(name = "uxtheme")]
+extern "system" {
+    pub fn SetWindowTheme(w: H, app: *const u16, ids: *const u16) -> i32;
+}
+
+#[link(name = "dwmapi")]
+extern "system" {
+    pub fn DwmSetWindowAttribute(w: H, what: u32, value: *const i32, len: u32) -> i32;
+}
+
 #[link(name = "comdlg32")]
 extern "system" {
     pub fn GetOpenFileNameW(o: *mut OpenFile) -> i32;
@@ -466,6 +493,22 @@ extern "system" {
         sd: *mut H,
     ) -> u32;
     pub fn GetAce(acl: H, i: u32, ace: *mut H) -> i32;
+}
+
+/// OSVERSIONINFOW.
+#[repr(C)]
+pub struct OsVersion {
+    pub size: u32,
+    pub major: u32,
+    pub minor: u32,
+    pub build: u32,
+    pub platform: u32,
+    pub pack: [u16; 128],
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    pub fn RtlGetVersion(version: *mut OsVersion) -> i32;
 }
 
 #[link(name = "winhttp")]
@@ -523,6 +566,7 @@ pub const WM_SETREDRAW: u32 = 0x000B;
 pub const WM_PAINT: u32 = 0x000F;
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_QUERYENDSESSION: u32 = 0x0011;
+pub const WM_SETTINGCHANGE: u32 = 0x001A;
 pub const WM_SETCURSOR: u32 = 0x0020;
 pub const WM_GETMINMAXINFO: u32 = 0x0024;
 pub const WM_SETFONT: u32 = 0x0030;
@@ -530,10 +574,14 @@ pub const WM_GETFONT: u32 = 0x0031;
 pub const WM_NOTIFY: u32 = 0x004E;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_CONTEXTMENU: u32 = 0x007B;
+pub const WM_NCPAINT: u32 = 0x0085;
+pub const WM_NCACTIVATE: u32 = 0x0086;
 pub const WM_GETDLGCODE: u32 = 0x0087;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
+pub const WM_CTLCOLOREDIT: u32 = 0x0133;
+pub const WM_CTLCOLORLISTBOX: u32 = 0x0134;
 pub const WM_CTLCOLORBTN: u32 = 0x0135;
 pub const WM_HSCROLL: u32 = 0x0114;
 pub const WM_VSCROLL: u32 = 0x0115;
@@ -549,17 +597,22 @@ pub const WM_CUT: u32 = 0x0300;
 pub const WM_COPY: u32 = 0x0301;
 pub const WM_CLEAR: u32 = 0x0303;
 pub const WM_UNDO: u32 = 0x0304;
+pub const WM_DRAW_MENU: u32 = 0x0091;
+pub const WM_DRAW_MENU_ITEM: u32 = 0x0092;
 pub const WM_APP: u32 = 0x8000;
 
 pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 pub const WS_CHILD: u32 = 0x4000_0000;
 pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const WS_VSCROLL: u32 = 0x0020_0000;
+pub const WS_BORDER: u32 = 0x0080_0000;
 pub const WS_TABSTOP: u32 = 0x0001_0000;
 pub const WS_CAPTION: u32 = 0x00C0_0000;
 pub const WS_SYSMENU: u32 = 0x0008_0000;
 pub const WS_THICKFRAME: u32 = 0x0004_0000;
 pub const WS_EX_CLIENTEDGE: u32 = 0x200;
+pub const GWL_STYLE: i32 = -16;
+pub const GWL_EXSTYLE: i32 = -20;
 pub const CW_USEDEFAULT: i32 = i32::MIN;
 pub const ES_MULTILINE: u32 = 0x4;
 pub const ES_CENTER: u32 = 0x1;
@@ -575,6 +628,7 @@ pub const BS_DEFPUSHBUTTON: u32 = 1;
 pub const BS_AUTOCHECKBOX: u32 = 3;
 pub const CBS_DROPDOWNLIST: u32 = 3;
 pub const LBS_NOTIFY: u32 = 1;
+pub const LBS_NOINTEGRALHEIGHT: u32 = 0x100;
 pub const SS_NOPREFIX: u32 = 0x80;
 pub const SS_NOTIFY: u32 = 0x100;
 pub const SS_CENTERIMAGE: u32 = 0x200;
@@ -631,6 +685,7 @@ pub const CFM_ALL: u32 = 0xF800_003F;
 pub const CFM_BACKCOLOR: u32 = 0x0400_0000;
 pub const CFE_BOLD: u32 = 1;
 pub const CFE_AUTOBACKCOLOR: u32 = 0x0400_0000;
+pub const CFE_AUTOCOLOR: u32 = 0x4000_0000;
 pub const CF_UNICODETEXT: usize = 13;
 pub const CF_HDROP: u16 = 15;
 pub const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
@@ -699,169 +754,6 @@ pub fn rect(w: H, get: unsafe extern "system" fn(H, *mut Rect) -> i32) -> Rect {
 /// A colour as Windows takes it (COLORREF): red in the low byte.
 pub fn colorref((r, g, b): (u8, u8, u8)) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
-}
-
-// Slyy's colours, as Slyy Shot for Windows has them (Brand.cs, from slyy.ai's tokens), as COLORREFs.
-pub const ACCENT: u32 = 0xFF3B2B; // #2B3BFF, for action and selection only
-pub const PRESSED: u32 = 0xD02E1F; // #1F2ED0
-pub const INK: u32 = 0x0A0A0A;
-pub const MUTED: u32 = 0x5C5C5C; // secondary text, 6.7:1 on white
-pub const LINE: u32 = 0xA3A3A3; // a control's edge
-pub const RULE: u32 = 0xE2E2E2; // a divider
-pub const PAPER: u32 = 0xF2F4F4; // #F4F4F2
-pub const DANGER: u32 = 0x1B26C0; // #C0261B, errors and Delete, 5.9:1 on white
-pub const WHITE: u32 = 0xFF_FFFF;
-
-/// True in a contrast theme, where every colour is the user's and Windows draws the controls.
-pub fn contrast() -> bool {
-    let mut hc = [16u32, 0, 0, 0]; // HIGHCONTRASTW: cbSize, dwFlags, then a pointer
-    unsafe { SystemParametersInfoW(0x42, 16, hc.as_mut_ptr().cast(), 0) }; // SPI_GETHIGHCONTRAST
-    hc[1] & 1 != 0 // HCF_HIGHCONTRASTON
-}
-
-/// The DC brush in `colour`, for filling on `dc`.
-pub fn brush(dc: H, colour: u32) -> H {
-    unsafe {
-        SetDCBrushColor(dc, colour);
-        GetStockObject(18) // DC_BRUSH
-    }
-}
-
-/// WM_CTLCOLORSTATIC and WM_CTLCOLORBTN: a label in `text` on `back`, or in a contrast theme the user's colours.
-pub fn label_colours(dc: H, text: u32, back: u32) -> isize {
-    unsafe {
-        if contrast() {
-            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-            return GetSysColorBrush(COLOR_WINDOW) as isize;
-        }
-        SetTextColor(dc, text);
-        SetBkColor(dc, back);
-        brush(dc, back) as isize
-    }
-}
-
-#[repr(C)]
-struct CustomDraw {
-    hdr: NmHdr,
-    stage: u32,
-    dc: H,
-    rc: Rect,
-    _item: usize,
-    state: u32,
-}
-const _: () = assert!(size_of::<CustomDraw>() == 72); // NMCUSTOMDRAW up to uItemState
-
-/// WM_NOTIFY: draws a button as Slyy's apps do (NM_CUSTOMDRAW), and None for any other notification. Square, the
-/// window's one `primary` button filled blue, the others white in a grey edge (`danger` red), a check box a square
-/// that fills blue. The button stays Windows', for keys and screen readers; in a contrast theme Windows draws it.
-pub fn draw_button(lp: isize, primary: bool, danger: bool, back: u32) -> Option<isize> {
-    if unsafe { core::ptr::read_unaligned(lp as *const NmHdr) }.code != 0xFFFF_FFF4 {
-        return None; // NM_CUSTOMDRAW; other notifications' structures can be smaller than NMCUSTOMDRAW
-    }
-    let cd = unsafe { core::ptr::read_unaligned(lp as *const CustomDraw) };
-    if cd.stage != 1 || contrast() {
-        return Some(0); // CDDS_PREPAINT; CDRF_DODEFAULT
-    }
-    let (dc, w, s, mut r) = (cd.dc, cd.hdr.from, cd.state, cd.rc);
-    // CDIS_SELECTED, CDIS_DISABLED, CDIS_FOCUS, CDIS_HOT
-    let (pressed, off, focus, hot) = (s & 1 != 0, s & 4 != 0, s & 0x10 != 0, s & 0x40 != 0);
-    let px = |n: i32| n * unsafe { GetDpiForWindow(w) } as i32 / 96;
-    let inset = |r: Rect, n: i32| Rect { left: r.left + n, top: r.top + n, right: r.right - n, bottom: r.bottom - n };
-    let fill = |r: &Rect, c: u32| unsafe { FillRect(dc, r, brush(dc, c)) };
-    let frame = |r: Rect, c: u32, n: i32| {
-        for i in 0..n {
-            unsafe { FrameRect(dc, &inset(r, i), brush(dc, c)) };
-        }
-    };
-    let mut text = [0u16; 128];
-    let n = unsafe { GetWindowTextW(w, text.as_mut_ptr(), 128) };
-    let font = send(w, WM_GETFONT, 0, 0) as H;
-    let mut lf = [0u8; 92];
-    unsafe { GetObjectW(font, 92, lf.as_mut_ptr().cast()) };
-    lf[16..20].copy_from_slice(&if primary { 600i32 } else { 400 }.to_le_bytes()); // lfWeight
-    let font = unsafe { CreateFontIndirectW(&lf) };
-    let old = unsafe { SelectObject(dc, font) };
-    // DT_SINGLELINE | DT_VCENTER, DT_HIDEPREFIX until the keyboard is used (CDIS_SHOWKEYBOARDCUES)
-    let flags = 0x24 | if s & 0x200 == 0 { 0x10_0000 } else { 0 };
-    let check = unsafe { GetWindowLongPtrW(w, -16) } & 0xE == 2; // BS_CHECKBOX, BS_AUTOCHECKBOX
-    let ink = if check {
-        fill(&r, back);
-        let (side, on) = (px(14), send(w, BM_GETCHECK, 0, 0) == 1);
-        let top = (r.top + r.bottom - side) / 2;
-        let tick = Rect { left: r.left + px(1), top, right: r.left + px(1) + side, bottom: top + side };
-        if on {
-            fill(&tick, if off { LINE } else { ACCENT });
-            let at = |x: i32, y: i32| [tick.left + side * x / 100, tick.top + side * y / 100];
-            unsafe {
-                let pen = CreatePen(0, px(2), WHITE);
-                let before = SelectObject(dc, pen);
-                Polyline(dc, [at(22, 52), at(42, 72), at(78, 30)].as_ptr(), 3);
-                DeleteObject(SelectObject(dc, before));
-            }
-        } else {
-            fill(&tick, WHITE);
-            frame(
-                tick,
-                if off {
-                    RULE
-                } else if hot {
-                    INK
-                } else {
-                    MUTED // 6.7:1 on white, where a control's edge needs 3:1
-                },
-                1,
-            );
-        }
-        r.left = tick.right + px(7);
-        if focus {
-            let mut f = r;
-            unsafe { DrawTextW(dc, text.as_ptr(), n, &mut f, flags | 0x400) }; // DT_CALCRECT
-            unsafe { DrawFocusRect(dc, &Rect { left: f.left - px(2), right: f.right + px(2), ..f }) };
-        }
-        if off {
-            LINE
-        } else {
-            INK
-        }
-    } else if primary && !off {
-        // Slyy Shot's: #1F2ED0 while pressed, no hover; with the focus, a white ring inside.
-        fill(&r, if pressed { PRESSED } else { ACCENT });
-        if focus {
-            frame(inset(r, px(2)), WHITE, px(2));
-        }
-        WHITE
-    } else {
-        // Slyy Mailr's outline button: white, #F4F4F2 while pressed, red for Delete; the edge ink when hovered, as
-        // Windows buttons show the pointer. Switched off, all grey.
-        fill(&r, if pressed && !off { PAPER } else { WHITE });
-        let edge = if off {
-            RULE
-        } else if focus {
-            ACCENT
-        } else if hot {
-            INK
-        } else if danger {
-            DANGER
-        } else {
-            LINE
-        };
-        frame(r, edge, if focus && !off { px(2) } else { 1 });
-        if off {
-            LINE
-        } else if danger {
-            DANGER
-        } else {
-            INK
-        }
-    };
-    unsafe {
-        SetBkMode(dc, 1); // TRANSPARENT
-        SetTextColor(dc, ink);
-        DrawTextW(dc, text.as_ptr(), n, &mut r, flags | if check { 0 } else { 1 }); // DT_CENTER
-        DeleteObject(SelectObject(dc, old));
-    }
-    Some(4) // CDRF_SKIPDEFAULT
 }
 
 /// WM_ACTIVATE for a window of controls. Going inactive, it remembers the focused control (in GWLP_USERDATA);
