@@ -161,15 +161,16 @@ def main(program: str, pictures: str = "") -> int:
         found = []
         for c in Writer.controls(h):
             if class_of(c) == "RICHEDIT50W":
-                r = rect(c)
-                right = min(r.right, user32.GetSystemMetrics(0))  # Windows draws nothing beyond the screen
-                bar = 24 * start // 96  # a scroll bar, which has the scale of the screen
-                part = image.crop((r.left - frame.left + 2, r.top - frame.top + 2, right - frame.left - bar,
+                r, client = rect(c), w.RECT()
+                user32.GetClientRect(w.HWND(c), ctypes.byref(client))  # without the scroll bar
+                end = r.left + client.right
+                right = min(end, user32.GetSystemMetrics(0))  # Windows draws nothing beyond the screen
+                part = image.crop((r.left - frame.left + 2, r.top - frame.top + 2, right - frame.left - 2,
                                    r.bottom - frame.top - 2))
                 dark = part.point(lambda v: 255 if v < 110 else 0).getbbox()
                 found.append(dark[0] * 96 // dpi)
-                if len(found) == 2 and right == r.right:
-                    found.append((r.right - r.left - dark[2]) * 96 // dpi)
+                if len(found) == 2 and right == end:
+                    found.append((client.right - dark[2]) * 96 // dpi)
         return found
 
     def bars(h) -> tuple:
@@ -213,6 +214,18 @@ def main(program: str, pictures: str = "") -> int:
                     check(f"writer at {dpi * 100 // 96} %: their margins grow with them",
                           "" if all(abs(a - b) <= 4 for a, b in zip(now, first_margins))
                           else f"{now} instead of {first_margins}")
+            if name == "writer":
+                page = [c for c in Writer.controls(h) if class_of(c) == "RICHEDIT50W"][1]
+                for what, text, bar in (("longer", "Text\n\n" * 200, True), ("shorter", "Text", False)):
+                    writer.type(text)
+                    until(lambda: bars(page)[1] == bar, "the page's scroll bar")
+                    time.sleep(0.3)
+                    picture(h, shots / "now.png")
+                    now = margins(h)
+                    check(f"writer: a {what} text, and the page keeps its margins",
+                          "" if all(abs(a - b) <= 4 for a, b in zip(now, first_margins))
+                          else f"{now} instead of {first_margins}")
+                writer.type(TEXT)
             check(f"{name}: back on the first screen, as many scroll bars as before",
                   "" if bars(h) == first_bars else f"{bars(h)} instead of {first_bars}")
         writer.close()

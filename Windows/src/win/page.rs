@@ -77,6 +77,18 @@ pub fn zoom(pane: H) -> (u32, u32) {
 
 /// Lays the page out again, keeping the scroll position.
 pub fn render() {
+    show();
+    // The scroll bar comes or goes with the new text, and takes its room from the page.
+    if preview_width() != app().laid_out.get() {
+        show();
+    }
+    // Narrower pictures can take it away again: then the page stays as narrow as it fits beside the bar.
+    if preview_width() < app().laid_out.get() {
+        show();
+    }
+}
+
+fn show() {
     let (preview, width) = (app().preview.get(), preview_width());
     app().laid_out.set(width);
     let rtf = page_rtf(brand().as_ref(), width, true);
