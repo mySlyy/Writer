@@ -32,8 +32,20 @@ The program is `target\release\Writer.exe`. For the brand fonts (Hanken Grotesk,
 builds `target\package\SlyyWriter-<version>-windows-x64.zip` with Writer.exe, the fonts and their licences (SIL Open
 Font License 1.1), the MIT licence and the read-me for users (`package\README.txt`), and `SHA256SUMS.txt` beside it.
 The same Writer.exe gives the same zip; outside a git checkout, set `SOURCE_DATE_EPOCH` to date it.
+
+## Checks
+
 `.github/workflows/windows.yml` runs rustfmt, clippy, the tests (release and debug) and the package, and fails when
-Writer.exe grows past 250 KB.
+Writer.exe grows past 250 KB. These drive the real window, on a desktop nobody sees, with a debug build and settings of
+their own:
+
+| Script | What it checks |
+| --- | --- |
+| `scripts\check_editing.py` | find, replace, undo, moving text with the mouse |
+| `scripts\check_documents.py files` | opening, saving, changes by others, long paths |
+| `scripts\check_documents.py recovery` | text after a crash |
+| `scripts\check_documents.py exports` | PDF export, read with pypdfium2 where that is installed; not in CI |
+| `scripts\check_look.py` | light, dark and a contrast theme, and pictures of every window (needs Pillow) |
 
 ## Layout
 

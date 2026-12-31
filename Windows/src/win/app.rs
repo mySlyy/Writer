@@ -1,7 +1,8 @@
 //! The document window: the toolbar (brand, "Apply branding", Export PDF), the Markdown editor with its syntax in the
 //! brand's colours, the splitter, the page preview, the menus and their shortcuts.
 
-use super::{assist, file, net, page, settings, sys::*};
+use super::look::{self, *};
+use super::{assist, file, find, net, page, settings, sys::*};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use writer::brand::{readable, rgb, Brand, BrandStore};
@@ -25,10 +26,14 @@ const COPY: u16 = 13;
 const PASTE: u16 = 14;
 const DELETE: u16 = 15;
 const SELECT_ALL: u16 = 16;
+const FIND: u16 = 17;
+const FIND_NEXT: u16 = 18;
+const FIND_PREVIOUS: u16 = 19;
 const REVISE: u16 = 20;
 const ABOUT: u16 = 21;
 const NEXT_PANE: u16 = 22;
 const PREVIOUS_PANE: u16 = 23;
+const REPLACE: u16 = 24;
 const BRANDS: u16 = 30;
 const APPLY: u16 = 31;
 
@@ -128,6 +133,7 @@ pub fn run() -> u32 {
     }
     page::load_fonts();
     load_brands();
+    look::follow();
     register(&wide("SlyyWriter"), window_proc, 0x8); // CS_DBLCLKS: double-clicking the splitter splits 50/50
     register(&wide(settings::CLASS), settings::settings_proc, 0);
     register(&wide(assist::CLASS), assist::assist_proc, 0);
@@ -166,6 +172,10 @@ fn message_loop() -> u32 {
         k(ctrl, b'V' as u16, PASTE),
         k(shift, 0x2D, PASTE), // VK_INSERT
         k(ctrl | shift, b'Z' as u16, REDO),
+        k(ctrl, b'F' as u16, FIND),
+        k(0, 0x72, FIND_NEXT), // VK_F3
+        k(shift, 0x72, FIND_PREVIOUS),
+        k(ctrl, b'H' as u16, REPLACE),
         k(ctrl | shift, b'H' as u16, REVISE),
         k(0, 0x75, NEXT_PANE), // VK_F6
         k(shift, 0x75, PREVIOUS_PANE),
@@ -274,6 +284,10 @@ fn menu() -> H {
             (DELETE, "&Delete\tDel"),
             (0, ""),
             (SELECT_ALL, "Select &All\tCtrl+A"),
+            (0, ""),
+            (FIND, "&Find...\tCtrl+F"),
+            (FIND_NEXT, "Find &Next\tF3"),
+            (REPLACE, "R&eplace...\tCtrl+H"),
         ],
     );
     app().edit_menu.set(edit);
@@ -315,12 +329,7 @@ fn create(window: H) {
     send(preview, EM_SETEDITSTYLE, 0x20000, 0x20000); // SES_HIDEGRIDLINES
     send(preview, EM_SETBKGNDCOLOR, 0, 0xFFFFFF);
     send(preview, EM_SETTYPOGRAPHYOPTIONS, 1, 1);
-    let mut base = char_format();
-    base.mask = CFM_ALL | CFM_BACKCOLOR;
-    base.effects = 0x4000_0000 | CFE_AUTOBACKCOLOR; // CFE_AUTOCOLOR
-    base.height = 210; // 10.5 pt, the macOS editor's 14 px
-    base.face[..8].copy_from_slice(&wide("Consolas")[..8]);
-    send(editor, EM_SETCHARFORMAT, 0, &base as *const _ as isize); // SCF_DEFAULT
+    editor_look();
     let mut tom: H = null_mut();
     send(editor, EM_GETOLEINTERFACE, 0, &mut tom as *mut H as isize);
     if !tom.is_null() {
@@ -338,6 +347,24 @@ fn create(window: H) {
         SetTimer(window, RECOVERY_TIMER, 30_000, null_mut());
     }
     fill_brands();
+    dress(window);
+}
+
+/// The editor's ground and its text as typed: Slyy's, or in a contrast theme the user's colours.
+fn editor_look() {
+    let ed = app().editor.get();
+    send(ed, EM_SETBKGNDCOLOR, contrast() as usize, GROUND.now() as isize);
+    let mut base = char_format();
+    base.mask = CFM_ALL | CFM_BACKCOLOR;
+    (base.effects, base.colour) = plain_text();
+    base.height = 210; // 10.5 pt, the macOS editor's 14 px
+    base.face[..8].copy_from_slice(&wide("Consolas")[..8]);
+    send(ed, EM_SETCHARFORMAT, 0, &base as *const _ as isize); // SCF_DEFAULT
+}
+
+/// CHARFORMAT2's effects and colour for text without a mark.
+fn plain_text() -> (u32, u32) {
+    (CFE_AUTOBACKCOLOR | if contrast() { CFE_AUTOCOLOR } else { 0 }, INK.now())
 }
 
 /// Screen readers read a live line (a status) out when its text changes: UIA's LiveSetting, polite, set on the
@@ -570,7 +597,7 @@ unsafe extern "system" fn stream_in(cookie: usize, buf: *mut u8, len: i32, done:
 
 /// The editor's colours for the Markdown marks: the brand's (toned to stay readable), else the system accent.
 fn mark_colours() -> (u32, u32, u32) {
-    let background = unsafe { GetSysColor(COLOR_WINDOW) };
+    let background = if contrast() { unsafe { GetSysColor(COLOR_WINDOW) } } else { GROUND.now() };
     let bg = (background as u8, (background >> 8) as u8, (background >> 16) as u8);
     let dark = 0.2126 * bg.0 as f32 + 0.7152 * bg.1 as f32 + 0.0722 * (bg.2 as f32) < 128.0;
     let accent = unsafe { GetSysColor(COLOR_HIGHLIGHT) };
@@ -616,7 +643,7 @@ pub fn recolour() {
     };
     let mut plain = char_format();
     plain.mask = 0x4000_0000 | 1 | CFM_BACKCOLOR; // CFM_COLOR | CFM_BOLD
-    plain.effects = 0x4000_0000 | CFE_AUTOBACKCOLOR;
+    (plain.effects, plain.colour) = plain_text();
     apply(0, -1, &plain);
     for (from, to, mark) in found {
         let mut cf = char_format();
@@ -702,6 +729,8 @@ fn command(id: u16, code: u32) {
             send(a.window.get(), WM_CLOSE, 0, 0);
         }
         UNDO..=SELECT_ALL => edit(id),
+        FIND | REPLACE => find::show(id == REPLACE),
+        FIND_NEXT | FIND_PREVIOUS => find::next(id == FIND_NEXT),
         REVISE => assist::show(),
         ABOUT => {
             let about = format!(
@@ -808,7 +837,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         WM_COMMAND => command((wp & 0xFFFF) as u16, (wp >> 16) as u32),
         WM_NOTIFY => {
             let hdr = core::ptr::read_unaligned(lp as *const NmHdr);
-            if let Some(r) = draw_button(lp, hdr.from == a.export.get(), false, WHITE) {
+            if let Some(r) = draw_button(lp, hdr.from == a.export.get(), false, GROUND) {
                 return r;
             }
             if hdr.code == EN_LINK {
@@ -850,13 +879,31 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             SetFocus(a.editor.get());
         }
         WM_DROPFILES => {
-            let mut buf = [0u16; 1024];
-            DragQueryFileW(wp as H, 0, buf.as_mut_ptr(), 1024);
+            let mut buf = alloc::vec![0u16; file::LONGEST_PATH];
+            DragQueryFileW(wp as H, 0, buf.as_mut_ptr(), buf.len() as u32);
             DragFinish(wp as H);
             file::show(&narrow(&buf));
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-            return label_colours(wp as H, if lp as H == a.label.get() { MUTED } else { INK }, WHITE)
+            return colours(wp as H, if lp as H == a.label.get() { MUTED } else { INK }, GROUND)
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => return colours(wp as H, INK, FIELD),
+        WM_ERASEBKGND => return erase(w, wp as H, GROUND),
+        WM_DRAW_MENU | WM_DRAW_MENU_ITEM => {
+            return menu_bar(w, m, lp).unwrap_or_else(|| DefWindowProcW(w, m, wp, lp));
+        }
+        WM_NCPAINT | WM_NCACTIVATE => {
+            let r = DefWindowProcW(w, m, wp, lp);
+            menu_line(w);
+            return r;
+        }
+        // Light, dark or a contrast theme: every open window follows.
+        WM_SETTINGCHANGE => {
+            if look::follow() {
+                [w, settings::window(), assist::window()].into_iter().filter(|w| !w.is_null()).for_each(dress);
+            }
+            editor_look();
+            recolour();
         }
         WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {
@@ -872,6 +919,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             file::finish();
             PostQuitMessage(0);
         }
+        _ if find::is_message(m) => find::pressed(),
         _ => return DefWindowProcW(w, m, wp, lp),
     }
     0

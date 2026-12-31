@@ -18,6 +18,12 @@ if (-not $epoch) { throw 'No date for the zip: package a git checkout, or set SO
 $ErrorActionPreference = 'Stop'
 $time = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
 
+# The checks' environment variables move Writer's settings and folders: never in what customers get.
+$program = [IO.File]::ReadAllBytes("$here\target\release\Writer.exe")
+if ([Text.Encoding]::ASCII.GetString($program) -match 'WRITER_TEST_\w+') {
+    throw "This Writer.exe knows $($Matches[0]); only a debug build may."
+}
+
 # In the zip as "Slyy Writer\...", from these files; text files are marked.
 $fonts = "$here\..\App\Resources\Fonts"
 $items = @(

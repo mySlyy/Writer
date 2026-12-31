@@ -4,6 +4,7 @@
 //! which is one undoable edit. Without Haven, Writer works as before and says why it can't revise.
 
 use super::app::{announce, app, editor_text, live_region, scale, VERSION};
+use super::look::*;
 use super::{file, net, sys::*};
 use alloc::{
     boxed::Box,
@@ -83,6 +84,10 @@ pub fn show() {
     }
 }
 
+pub fn window() -> H {
+    WINDOW.load(Ordering::Relaxed)
+}
+
 fn item(id: u16) -> H {
     unsafe { GetDlgItem(WINDOW.load(Ordering::Relaxed), id as i32) }
 }
@@ -115,6 +120,7 @@ fn create(w: H) {
     add("BUTTON", "Close", WS_TABSTOP, STOP);
     send(item(RESULT), EM_SETLIMITTEXT, 0, 0); // the whole revision, past an edit's usual 32K characters
     live_region(item(STATUS), true);
+    dress(w);
     unsafe {
         EnableWindow(item(REPLACE), 0);
         SetFocus(item(INSTRUCTION));
@@ -273,21 +279,18 @@ pub unsafe extern "system" fn assist_proc(w: H, m: u32, wp: usize, lp: isize) ->
             (*info)[7] = scale(320);
         }
         // Slyy Mailr's Haven card: paper, with the revision on white.
-        WM_ERASEBKGND => {
-            let back = if contrast() { GetSysColorBrush(COLOR_WINDOW) } else { brush(wp as H, PAPER) };
-            FillRect(wp as H, &rect(w, GetClientRect), back);
-            return 1;
-        }
+        WM_ERASEBKGND => return erase(w, wp as H, PAPER),
+        WM_CTLCOLOREDIT => return colours(wp as H, INK, FIELD),
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             let busy = job().is_some_and(|j| j.busy);
             let (text, back) = match lp as H {
                 c if c == item(STATUS) && PROBLEM.load(Ordering::Relaxed) => (DANGER, PAPER),
                 c if c == item(STATUS) => (MUTED, PAPER),
-                c if c == item(RESULT) => (INK, WHITE),
+                c if c == item(RESULT) => (INK, FIELD),
                 c if c == item(WORKING) => (INK, if busy { ACCENT } else { PAPER }),
                 _ => (INK, PAPER),
             };
-            return label_colours(wp as H, text, back);
+            return colours(wp as H, text, back);
         }
         // One blue button: Revise, the one Enter presses.
         WM_NOTIFY => {
@@ -327,10 +330,8 @@ impl Drop for Pipe {
 
 /// Haven's pipe: HAVEN_SOCKET, else \\.\pipe\slyy-haven-<this user's SID>.
 fn pipe_name() -> Result<String, String> {
-    let mut buf = [0u16; 512];
-    let n = unsafe { GetEnvironmentVariableW(wide("HAVEN_SOCKET").as_ptr(), buf.as_mut_ptr(), 512) } as usize;
-    if n > 0 && n < 512 {
-        return haven::local_pipe(&narrow(&buf)).ok_or_else(|| "HAVEN_SOCKET is not a pipe on this computer.".into());
+    if let Some(name) = env("HAVEN_SOCKET") {
+        return haven::local_pipe(&name).ok_or_else(|| "HAVEN_SOCKET is not a pipe on this computer.".into());
     }
     let token = token(unsafe { GetCurrentProcess() }, 1).ok_or("Windows did not tell who you are.")?;
     let mut s = null_mut();

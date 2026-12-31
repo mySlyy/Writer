@@ -160,6 +160,16 @@ impl Picture {
     }
 }
 
+/// How wide a letter of a table is at most, in px: in Segoe UI, and about so in other fonts.
+fn letter_width(c: char, bold: bool) -> i32 {
+    match c {
+        'm' | 'w' | 'M' | 'W' | '%' | '@' | '…' | '—' | '\u{1100}'.. => 16, // and Chinese, Japanese and Korean
+        c if c.is_uppercase() => 12,
+        _ if bold => 10,
+        _ => 9,
+    }
+}
+
 /// RTF for a whole page. `picture` gets an image's src and returns it when it can be shown.
 pub fn document(html: &str, look: &Look, picture: &mut dyn FnMut(&str) -> Option<Picture>) -> String {
     let mut out = format!(
@@ -275,8 +285,8 @@ struct Cell {
     header: bool,
     align: &'static str,
     runs: String,
-    /// Characters of text, to size the column to its content as the page's table is.
-    chars: usize,
+    /// Its text's in px, to size the column to its content as the page's table is.
+    width: i32,
 }
 
 struct Writer<'a> {
@@ -343,7 +353,7 @@ impl<'a> Writer<'a> {
         let mut s = String::new();
         escape(&t.replace('\n', " "), &mut s);
         if let Some(cell) = self.rows.last_mut().and_then(|r| r.last_mut()) {
-            cell.chars += t.chars().count();
+            cell.width += t.chars().map(|c| letter_width(c, cell.header)).sum::<i32>();
         }
         // A space just after bold or italic text goes inside it, where it is as wide: the PDF driver drops a space
         // that starts a run in another font, and the PDF's text would read "boldnext".
@@ -501,7 +511,7 @@ impl<'a> Writer<'a> {
                     _ if name == "div" => ["\\ql", "\\qc", "\\qr"][self.rows.last().map_or(0, Vec::len).min(2)],
                     _ => "\\ql",
                 };
-                let cell = Cell { header: name == "th", align, runs: String::new(), chars: 0 };
+                let cell = Cell { header: name == "th", align, runs: String::new(), width: 0 };
                 match self.rows.last_mut() {
                     Some(row) => row.push(cell),
                     None => self.rows.push(Vec::from([cell])),
@@ -617,13 +627,13 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// The collected table: columns as wide as their text (about 8 px a character, 10 in the bold head, and 8 px
-    /// padding each side), narrowed to fit the page; grey cell borders, head cells in the brand's colour.
+    /// The collected table: columns as wide as their text and 8 px padding each side, narrowed to fit the page; grey
+    /// cell borders, head cells in the brand's colour.
     fn table(&mut self) {
         let rows = core::mem::take(&mut self.rows);
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
         let left = 600 * self.lists.len() as i32;
-        let need = |cell: &Cell| cell.chars as i32 * if cell.header { 10 } else { 8 } * PX + 16 * PX;
+        let need = |cell: &Cell| (cell.width + 16) * PX;
         let mut widths: Vec<i32> =
             (0..columns).map(|c| rows.iter().filter_map(|r| r.get(c)).map(need).max().unwrap_or(0)).collect();
         let (total, room) = (widths.iter().sum::<i32>().max(1), self.look.width - left);

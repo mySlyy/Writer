@@ -247,7 +247,7 @@ fn rtf_page() {
     assert!(doc.contains("\\plain\\fs22\\cf1 x\\par"), "a heading's size and weight end with it");
     let table = "<table><tr><th>Item</th><th>A</th></tr><tr><td>Outline</td><td>B</td></tr></table>";
     let doc = rtf::document(table, &look, &mut |_| None);
-    assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "columns as wide as their text: {doc}");
+    assert!(doc.contains("\\cellx1230") && doc.contains("\\cellx1650"), "columns as wide as their text: {doc}");
     let cells: Vec<&str> = doc.split("\\pard\\intbl").skip(1).collect();
     assert!(cells[0].contains("\\keepn") && cells[1].contains("\\keepn"), "the header row stays with the next");
     assert!(!cells[2].contains("\\keepn") && !cells[3].contains("\\keepn"));
@@ -256,7 +256,7 @@ fn rtf_page() {
     for after in ["> q", "```\nq\n```"] {
         let md = writer::markdown::html(&format!("| Item | A |\n|---|---|\n| Outline | B |\n\n{after}\n"));
         let doc = rtf::document(&md, &look, &mut |_| None);
-        assert!(doc.contains("\\cellx1080") && doc.contains("\\cellx1470"), "{doc}");
+        assert!(doc.contains("\\cellx1230") && doc.contains("\\cellx1650"), "{doc}");
         let after = concat!(
             "B\\cell\\row\n\\pard\\sb0\\sa0\\sl-1\\slmult0\\fs2\\par\n",
             "\\pard\\sb0\\sa0\\sl-225\\slmult0\\keepn\\fs2\\par\n\\trowd"
@@ -306,6 +306,20 @@ fn rtf_page() {
     let wide = format!("<table><tr><td>{}</td><td>{}</td></tr></table>", "a".repeat(200), "b".repeat(100));
     let doc = rtf::document(&wide, &look, &mut |_| None);
     assert!(doc.contains("\\cellx9000"), "narrowed to the page");
+
+    // A short word stays on one line, whatever its letters: its width in Segoe UI, 8 px on each side, 15 twips a px.
+    for (cell, word, px) in [
+        ("th", "Sum", 31),
+        ("th", "MwSt", 40),
+        ("td", "good", 35),
+        ("td", "WWW", 42),
+        ("td", "GmbH", 42),
+        ("td", "文書", 30),
+    ] {
+        let doc = rtf::document(&format!("<table><tr><{cell}>{word}</{cell}></tr></table>"), &look, &mut |_| None);
+        let end = doc.split("\\cellx").nth(1).and_then(|s| s.split(['\\', '\n']).next()).map(|n| n.parse::<i32>());
+        assert!(matches!(end, Some(Ok(n)) if n >= (px + 16) * 15), "{word}: {end:?}");
+    }
 
     let mut brand = writer::brand::Brand::new("1", "ACME", "#D1002A", "zz");
     brand.body_font = "Evil}{\\rtf;Font".into();
