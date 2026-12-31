@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from desk import (  # noqa: E402
@@ -82,6 +83,11 @@ def main(program: str, part: str) -> int:
         path.write_text("one", "utf-8")
         a = start(path)
         a.type("two")
+        until(lambda: a.title().startswith("*"), "the mark of unsaved changes")
+        a.type("one")
+        until(lambda: not a.title().startswith("*"), "the mark going")
+        check("back at the saved text nothing is unsaved", a.title().startswith("note"), a.title())
+        a.type("two")
         a.command(NEW)
         check("unsaved text is asked about", "save the changes to note" in a.box(CANCEL))
         check("Cancel keeps the text", a.text() == "two", a.text())
@@ -109,6 +115,10 @@ def main(program: str, part: str) -> int:
         a.type("three")
         copies = folder / LOCAL / "Slyy Writer" / "Recovery"
         until(lambda: list(copies.glob("*.json")), "a recovery copy", 40)
+        other = start()
+        time.sleep(2)
+        check("text of a Writer that still runs is not offered", not other.window("#32770"))
+        other.close(NO)
         a.end()
         a = start()
         said = a.box(YES)
