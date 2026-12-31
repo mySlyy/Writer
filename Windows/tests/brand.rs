@@ -61,6 +61,44 @@ fn colours_come_from_the_logo() {
     assert_eq!(web::colours(&mut unreadable, SITE).unwrap()[0], "#D1002A", "an unreadable logo falls back to the CSS");
 }
 
+/// Greys and near whites of a logo are no colours, however many there are, and 2 % of it is enough for one.
+#[test]
+fn colours_a_logo_has() {
+    let logo = [px(0x808080, 400), px(0xE6FFE6, 400), px(0x284E5F, 180), px(0xEE5564, 20)].concat();
+    assert_eq!(web::logo_colours(&logo), ["#284E5F", "#EE5564"]);
+}
+
+/// What a stylesheet calls a colour, and what only looks like one.
+#[test]
+fn colours_in_text() {
+    for (text, colour) in [
+        ("#D1002A", "#D1002A"),
+        ("a:#abc;", "#AABBCC"),
+        ("#123 g", "#112233"),
+        ("rgb(1, 2,3)", "#010203"),
+        ("rgba( 1 2 300 )", "#0102FF"),
+    ] {
+        assert_eq!(web::ranked(text), [colour], "{text}");
+    }
+    for text in [
+        "&#123456;",
+        "a#123456",
+        "_#123456",
+        "#1234",
+        "#1234567",
+        "#123g",
+        "#123_",
+        "#12345g", // hex
+        "rgb(1,2)",
+        "rgb(1,2,3,4)",
+        "rgba(1,2,3,0.5)",
+        "rgb(1,2,3",
+        "rgb(-1,2,3)", // rgb
+    ] {
+        assert!(web::ranked(text).is_empty(), "{text}");
+    }
+}
+
 #[test]
 fn svg_logo_and_social_colours() {
     let page = r##"<meta name="theme-color" content="#ffffff"><img id="logo" src="/logo.svg">"##;
@@ -86,6 +124,17 @@ fn logo_named_in_script() {
         Fixture { pages, logo: Some(("https://cdn.example/u/1/acme-horizontal-logo.png", pixels)), fetched: vec![] };
     assert_eq!(web::colours(&mut site, SITE).unwrap()[0], "#C84770");
     assert!(!site.fetched.iter().any(|u| u == "https://stats.example/s.js"));
+}
+
+/// The path of a script's logo: its file is called so, not only a folder, and ends as a picture's name does.
+#[test]
+fn logo_paths_in_scripts() {
+    for (script, found) in [
+        ("'a/logo/x.png','/b/my-logo_2.svg'", Some("https://acme.example/b/my-logo_2.svg")),
+        ("'logo.pngx' + 'logo.png_1'", None),
+    ] {
+        assert_eq!(web::logo("", SITE, script).as_deref(), found, "{script}");
+    }
 }
 
 #[test]
@@ -122,6 +171,14 @@ fn stray_brackets_are_passed_over() {
     assert_eq!(web::tags(page), expected);
 }
 
+/// Other tags are left out, and a value without quotes does not cost the ones after it.
+#[test]
+fn tags_read() {
+    let pair = |k: &str, v: &str| (String::from(k), String::from(v));
+    let page = r#"<div id="logo"><img width=10 SRC='a "b".png'></div>"#;
+    assert_eq!(web::tags(page), [[pair("tag", "img"), pair("src", "a \"b\".png")]]);
+}
+
 #[test]
 fn urls() {
     assert_eq!(web::resolve("https://a.example/x/y.html", "../z.png").as_deref(), Some("https://a.example/z.png"));
@@ -131,6 +188,14 @@ fn urls() {
     );
     assert_eq!(web::resolve("https://a.example/", "javascript:alert(1)"), None, "only http and https are fetched");
     assert_eq!(web::resolve("https://a.example/", "file:///C:/Windows/win.ini"), None);
+    for (base, link, url) in [
+        ("https://a.example", "x.png", "https://a.example/x.png"),
+        ("https://a.example/b?q=/c/", "/x.png", "https://a.example/x.png"),
+        ("https://a.example/b/", "c/d:e.png", "https://a.example/b/c/d:e.png"),
+        ("https://a.example/", ":e.png", "https://a.example/:e.png"),
+    ] {
+        assert_eq!(web::resolve(base, link).as_deref(), Some(url), "{link}");
+    }
     assert_eq!(web::host("https://user@A.example:8443/p"), "a.example");
 }
 
@@ -144,6 +209,8 @@ fn store_keeps_brands() {
     store.save(other.clone());
     assert_eq!(BrandStore::parse(&store.to_json()).all, [brand.clone(), other.clone()]);
     assert_eq!(store.usable_brand("gone").map(|b| &b.id), Some(&brand.id), "a deleted default falls back to the first");
+    assert_eq!(store.usable_brand(&other.id), Some(&other));
+    assert_eq!((store.brand(&other.id), store.brand("gone")), (Some(&other), None));
     brand.inactive = true;
     store.save(brand.clone());
     let reread = BrandStore::parse(&store.to_json());
@@ -207,8 +274,14 @@ fn page_template() {
     parts.footer_right = Some(vec!["a<b".into(), "Page n/N".into()]);
     assert!(footer_html(&parts).ends_with("<div>Mitte</div><div>a&lt;b<br>Page 1/1</div></footer>"));
     assert_eq!(parts.footer_parts(2, 3)[2], ["a<b", "Page 2/3"]);
+    let mut bare = Brand::new("3", "ACME", "#0077B5", "#005A8C");
+    bare.set_footer_columns([vec![], vec![], vec![]]);
+    assert_eq!(footer_html(&bare), "", "no empty footer under a rule");
     let evil = Brand::new("2", "<b>", "red;}", "#123456");
     assert_eq!(safe_colour(&evil.primary, (0x1A, 0x1A, 0x1A)), (0x1A, 0x1A, 0x1A));
+    for bad in ["123456", "#123", "#1234567", "#12345g", "#+12345"] {
+        assert_eq!(safe_colour(bad, (1, 2, 3)), (1, 2, 3), "{bad}");
+    }
     assert_eq!(safe_font("X');}"), "X");
     assert!(header_html(&evil).contains("<span>&lt;b&gt;</span>"));
 }
@@ -275,6 +348,9 @@ fn logo_formats_and_sizes() {
     assert_eq!(logo_size(&after_scan), None);
     assert_eq!(logo_size(&[&[0xFF, 0xD8, 0xFF, 0xD0][..], &tiny_sof].concat()), None);
     assert_eq!(logo_size(&[&[0xFF, 0xD8, 0xFF, 0xE0, 0, 1][..], &tiny_sof].concat()), None);
+    // Something else where a marker must be, and a PNG that does not begin with its header.
+    assert_eq!(logo_size(&[&[0xFF, 0xD8, 0][..], &tiny_sof[1..]].concat()), None);
+    assert_eq!(logo_size(&[&b"\x89PNG\r\n\x1a\n\0\0\0\x0dtEXt"[..], &[0, 0, 0, 9, 0, 0, 0, 9]].concat()), None);
     let gif = [&b"GIF89a"[..], &[64, 0, 32, 0, 0, 0, 0]].concat();
     assert_eq!(logo_size(&gif), Some((64, 32)));
     // BMP: a bottom-up and a top-down (negative height) BITMAPINFOHEADER, and the old 12-byte header.

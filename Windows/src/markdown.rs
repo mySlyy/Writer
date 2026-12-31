@@ -369,15 +369,14 @@ fn link_at(s: &str, i: usize, image: bool, ahead: &[Ahead; 3]) -> Option<(usize,
     s[to..].starts_with(last).then(|| found(to + last.len(), &s[from..to])).flatten()
 }
 
-/// `&lt;((?:https?://|mailto:)[^\s<>]+?)&gt;`
+/// `&lt;((?:https?://|mailto:)[^\s<>]+?)&gt;`; the text is escaped, so it has no < or > itself.
 fn auto_link(s: &str, i: usize, ahead: &[Ahead; 3]) -> Option<(usize, String)> {
     let rest = s[i..].strip_prefix("&lt;")?;
     let scheme = ["https://", "http://", "mailto:"].into_iter().find(|p| rest.starts_with(p))?;
     let from = i + 4 + scheme.len();
-    let outside = |c: char| c.is_whitespace() || c == '<' || c == '>';
-    let from = from + s[from..].chars().next().filter(|c| !outside(*c))?.len_utf8();
+    let from = from + s[from..].chars().next().filter(|c| !c.is_whitespace())?.len_utf8();
     let end = ahead[0].end(from, || {
-        let to = s[from..].find(outside).map_or(s.len(), |n| from + n);
+        let to = s[from..].find(char::is_whitespace).map_or(s.len(), |n| from + n);
         s[from..to].find("&gt;").map_or(to, |n| from + n)
     });
     s[end..].starts_with("&gt;").then(|| (end + 4, String::from(&s[i + 4..end])))
@@ -394,12 +393,7 @@ fn bare_url(s: &str, i: usize) -> Option<(usize, String)> {
     let mut end = scheme.len();
     let mut k = end;
     while let Some(c) = rest[k..].chars().next() {
-        if c.is_whitespace()
-            || c == '<'
-            || c == '\u{2}'
-            || rest[k..].starts_with("&quot;")
-            || rest[k..].starts_with("&gt;")
-        {
+        if c.is_whitespace() || c == '\u{2}' || ["&quot;", "&gt;"].iter().any(|e| rest[k..].starts_with(e)) {
             break;
         }
         k += c.len_utf8();
