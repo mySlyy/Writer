@@ -76,9 +76,8 @@ enum PDFExport {
             let width = min(logo.size.width * height / logo.size.height, 220)
             logo.draw(in: NSRect(x: side, y: box.maxY - 30 - height, width: width, height: height))
         } else {
-            let name = NSAttributedString(string: brand.name, attributes: [.font: NSFont.boldSystemFont(ofSize: 14),
-                                                                          .foregroundColor: primary])
-            name.draw(at: NSPoint(x: side, y: box.maxY - 50))
+            let style: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 14), .foregroundColor: primary]
+            (brand.name as NSString).draw(at: NSPoint(x: side, y: box.maxY - 50), withAttributes: style)
         }
         primary.setFill()
         NSRect(x: side, y: box.maxY - band + 16, width: box.width - 2 * side, height: 1.5).fill()

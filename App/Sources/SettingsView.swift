@@ -31,7 +31,10 @@ private struct GeneralSettings: View {
                     }
                 }
             }
-            LabeledContent("Slyy Haven", value: HavenUnavailable().isAvailable ? "Connected" : "Not connected yet")
+            LabeledContent("Slyy Haven") {
+                // Installs Haven when it is missing; its window shows the connection and Writer's permission.
+                Button("Open Slyy Haven") { Haven.open() }
+            }
         }
         .formStyle(.grouped)
     }
