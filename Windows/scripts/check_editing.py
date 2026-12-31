@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Editing in Writer's real window: Find, Find Next, Replace, Replace All and Undo, through Windows' own dialogs.
+"""Editing in Writer's real window: Find, Find Next, Replace, Replace All and Undo, through Windows' own dialogs, and
+the colours of the Markdown after every kind of typing.
 
 usage: scripts/check_editing.py <debug Writer.exe>
 No window, app, folder or setting of the user is touched (see desk.py)."""
 
 import ctypes
+import ctypes.wintypes as w
 import os
 import pathlib
+import random
 import shutil
 import subprocess
 import sys
@@ -14,14 +17,17 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from desk import UNDO, Writer, class_of, on_own_desktop, text_of, until, user32  # noqa: E402
+from desk import UNDO, Writer, class_of, on_own_desktop, picture, text_of, until, user32  # noqa: E402
 
 FIND, FIND_NEXT, FIND_PREVIOUS, REPLACE = 17, 18, 19, 24
 WHAT, WITH, NEXT, ONE, ALL, WORD, CASE, CANCEL = 0x480, 0x481, 1, 0x400, 0x401, 0x410, 0x411, 2
 TEXT = "Größe und größe 😀\n\n| Tür | 文書 |\n|---|---|\n| tür | Türen |\n\nEnde: Tür"
+MARKED = "# Title\n\nSome *slanted* and **bold** text, `code` and [a link](https://example.com).\n\n- one\n- two\n\n> said\n"
 
 
 def main(program: str) -> int:
+    from PIL import Image
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     folder = pathlib.Path(tempfile.mkdtemp(prefix="writer-"))
     failures = []
 
@@ -32,6 +38,17 @@ def main(program: str) -> int:
             failures.append(what)
 
     writer = Writer(program, folder)
+
+    def colours(name):
+        """The editor as it looks once Writer has coloured what was typed, without the blinking caret."""
+        time.sleep(0.5)
+        user32.SendMessageW(writer.edit, 0x8, 0, 0)  # WM_KILLFOCUS
+        picture(writer.main, folder / name)
+        a, b = w.RECT(), w.RECT()
+        user32.GetWindowRect(w.HWND(writer.main), ctypes.byref(a))
+        user32.GetWindowRect(w.HWND(writer.edit), ctypes.byref(b))
+        box = b.left - a.left, b.top - a.top, b.right - a.left, b.bottom - a.top
+        return Image.open(folder / name).convert("RGB").crop(box)
 
     def dialog(command):
         writer.command(command)
@@ -122,6 +139,29 @@ def main(program: str) -> int:
         user32.PostMessageW(box, 0x111, 2, 0)
         until(lambda: not user32.IsWindow(box), "the answer closing")
         press(h, CANCEL)
+
+        # Typing colours only what it changed; that must look as if all of it had been coloured again.
+        writer.type(MARKED)
+        seen = [c for _, c in colours("marked.png").getcolors(1 << 24)]
+        check("the marks have colours", any(max(c) - min(c) > 60 for c in seen), True)
+        chance = random.Random(7)
+        wrong = []
+        for step in range(60):
+            text = writer.text()
+            length = len(text)
+            # Mostly beside a mark: there a typed letter first takes the mark's colours.
+            edges = [i for i in range(1, length) if (text[i - 1] in "*`)# ") != (text[i] in "*`[#>-")]
+            at = chance.choice(edges) if edges and step % 4 else chance.randint(0, length)
+            user32.SendMessageW(writer.edit, 0xB1, at, min(length, at + chance.choice([0, 0, 0, 1, 9])))
+            keys = chance.choice(["x", "x", "x", "`", "``", "\r", "*", "**", "# ", "\r- ", "\r> ", "[", "](a)", "\b", "\b\b", "\x7f"])
+            for key in keys:
+                typed = {"\b": 8, "\x7f": 0x2E}.get(key)
+                user32.PostMessageW(writer.edit, 0x100 if typed else 0x102, typed or ord(key), 1)
+            typing = colours("typed.png")
+            user32.SendMessageW(writer.main, 0x111, 0x300 << 16, writer.edit)  # EN_CHANGE: anything may have changed
+            if typing.tobytes() != colours("whole.png").tobytes():
+                wrong.append((step, at, keys))
+        check("what is typed gets the colours of the whole text", wrong, [])
         check("Writer closes", writer.close(), 0)
     finally:
         if writer.process.poll() is None:

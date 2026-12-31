@@ -609,6 +609,7 @@ pub const WM_NCPAINT: u32 = 0x0085;
 pub const WM_NCACTIVATE: u32 = 0x0086;
 pub const WM_GETDLGCODE: u32 = 0x0087;
 pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_CHAR: u32 = 0x0102;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_CTLCOLOREDIT: u32 = 0x0133;

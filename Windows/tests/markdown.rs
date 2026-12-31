@@ -1,6 +1,6 @@
 //! WriterKit's MarkdownTests, the same inputs and expectations.
 
-use writer::markdown::{html, inline, marks, Mark};
+use writer::markdown::{changed, html, inline, marks, Mark};
 
 #[test]
 fn headings_paragraphs_and_rules() {
@@ -143,4 +143,68 @@ fn editor_marks_on_long_lines() {
     assert_eq!(marks(&picture), [(0, picture.len() - 1, Mark::Link)]);
     assert!(marks(&utf16(&"word ".repeat(40_000))).is_empty());
     assert!(started.elapsed().as_millis() < 1000, "{:?}", started.elapsed());
+}
+
+/// Colours only what an edit changed, and still ends with the colours of the whole text: for random edits, of texts
+/// full of marks, whatever colours the typed text brings along.
+#[test]
+fn an_edit_colours_only_what_changed() {
+    let paint = |colours: &mut [Vec<Mark>], (from, to): (usize, usize), marks: &[(usize, usize, Mark)]| {
+        colours[from..to].iter_mut().for_each(Vec::clear);
+        for &(f, t, m) in marks {
+            colours.iter_mut().take(t.min(to)).skip(f.max(from)).for_each(|c| c.push(m));
+        }
+    };
+    let parts = ["a", "aa", "*", "**", "`", "```", "\r", "# ", "> ", "- ", "[a](b)", "[", "](", ")", " ", "~~", "_"];
+    let mut seed = 7u64;
+    let mut random = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut least = 0;
+    for _ in 0..3000 {
+        let mut some = |most: usize| -> Vec<u16> {
+            (0..random(most)).flat_map(|_| parts[random(parts.len())].encode_utf16()).collect()
+        };
+        let old = some(40);
+        let was = marks(&old);
+        let mut colours = vec![vec![]; old.len()];
+        paint(&mut colours, (0, old.len()), &was);
+        let (mut new, mut untouched) = (old.clone(), (usize::MAX, usize::MAX));
+        for typed in [some(3), some(3), some(2)] {
+            let at = random(new.len() + 1);
+            let end = at + random(4).min(new.len() - at);
+            untouched = (untouched.0.min(at), untouched.1.min(new.len() - end));
+            new.splice(at..end, typed.iter().copied());
+            colours.splice(at..end, typed.iter().map(|_| vec![Mark::Heading]));
+        }
+        let now = marks(&new);
+        let range = changed((old.len(), &was), (new.len(), &now), untouched);
+        paint(&mut colours, range, &now);
+        let mut whole = vec![vec![]; new.len()];
+        paint(&mut whole, (0, new.len()), &now);
+        assert_eq!(colours, whole, "{} -> {}", String::from_utf16_lossy(&old), String::from_utf16_lossy(&new));
+        least += usize::from(range.1 - range.0 < new.len());
+    }
+    assert!(least > 1500, "most edits leave some of the text alone: {least}");
+    // One letter in a long text, inside a mark and outside of one.
+    let text: Vec<u16> = "a **b** c\r".repeat(100).encode_utf16().collect();
+    let (now, long) = (marks(&text), text.len());
+    assert_eq!(changed((long, &now), (long, &now), (504, long - 505)), (504, 505));
+    assert_eq!(changed((long, &now), (long, &now), (500, long - 501)), (500, 501));
+}
+
+/// A long line of openings without an end, as in pasted data, is read once. Read to its end again from each of them,
+/// one of these took minutes.
+#[test]
+fn openings_without_an_end_take_no_time() {
+    let start = std::time::Instant::now();
+    for opening in ["~~a ", "**a ", "__a ", "[a ", "![a ", "[a](", "[a](b \"c ", "<https://a", "*a", "`"] {
+        let text = opening.repeat(200_000 / opening.len());
+        html(&text);
+        marks(&text.encode_utf16().collect::<Vec<u16>>());
+    }
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }

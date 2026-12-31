@@ -1,7 +1,7 @@
 //! Find, Find Next and Replace in the Markdown, with Windows' own dialogs. A search goes on from the other end of the
 //! text; Replace All is one edit, which one Undo takes back.
 
-use super::app::{app, editor_text};
+use super::app::{app, editor_text, selection};
 use super::sys::*;
 use alloc::{format, vec::Vec};
 use core::cell::{Cell, UnsafeCell};
@@ -97,12 +97,6 @@ pub fn pressed() {
         }
         find(if flags & REPLACE != 0 { flags | DOWN } else { flags });
     }
-}
-
-fn selection() -> Range {
-    let mut at = Range::default();
-    send(app().editor.get(), EM_EXGETSEL, 0, &mut at as *mut Range as isize);
-    at
 }
 
 /// The first match from `from` on (without DOWN: the last one before it), as far as `to`.

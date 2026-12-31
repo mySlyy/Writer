@@ -69,9 +69,7 @@ pub fn show() {
         unsafe { SetForegroundWindow(open) };
         return;
     }
-    let ed = app().editor.get();
-    let mut range = Range::default();
-    send(ed, EM_EXGETSEL, 0, &mut range as *mut Range as isize);
+    let mut range = app::selection();
     if range.min == range.max {
         range = Range { min: 0, max: editor_text().len() as i32 };
     }

@@ -1,7 +1,7 @@
 //! The page: the preview (RichEdit showing the RTF of the branded page), its pictures and links, the fonts that
 //! ship with the app, and the A4 PDF with the brand's header and footer on every page.
 
-use super::app::{app, brand, dpi, markdown, rich_text, scale};
+use super::app::{app, brand, dpi, markdown, rich_length, rich_text, scale};
 use super::file::{self, known, FOLDERID_DOWNLOADS};
 use super::{net, sys::*};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -233,8 +233,7 @@ pub fn export() {
         chrg: Range { min: 0, max: -1 },
     };
     let rc = fr.rc;
-    // Characters as ranges count them (paragraph ends once, not as CR LF): GTL_PRECISE | GTL_NUMCHARS.
-    let length = send(body, EM_GETTEXTLENGTHEX, [10u32, 1200].as_ptr() as usize, 0) as i32;
+    let length = rich_length(body) as i32;
     let story = rich_text(body, 4, length as usize);
     let mut starts = Vec::from([0]);
     // The first page with a row taller than a page (rows are never split): what does not fit is cut off.

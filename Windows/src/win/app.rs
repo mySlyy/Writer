@@ -6,7 +6,7 @@ use super::{assist, file, find, net, page, settings, sys::*};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use writer::brand::{readable, rgb, Brand, BrandStore};
-use writer::markdown::{marks, Mark};
+use writer::markdown::{changed, marks, Mark, Marked};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -67,6 +67,12 @@ pub struct App {
     pub dirty: Cell<bool>,
     /// The text as last read or saved, as a fingerprint: undoing back to it leaves no unsaved changes.
     pub saved: Cell<u64>,
+    /// The colouring of the editor: the text's length and marks when it was last coloured, and how much of its start
+    /// and end nobody touched since. Anything but typing touches all of it: what it puts in brings its own colours.
+    coloured: RefCell<(usize, Vec<Marked>)>,
+    untouched: Cell<(usize, usize)>,
+    /// How long the last colouring and page took. The next wait for a pause in typing that long.
+    slow: Cell<u32>,
     /// Changes the app makes itself (loading, colouring) are not edits.
     pub quiet: Cell<bool>,
     pub store: RefCell<BrandStore>,
@@ -116,6 +122,9 @@ pub fn run() -> u32 {
         stamp: Cell::new(None),
         dirty: Cell::new(false),
         saved: Cell::new(writer::text::fingerprint(&[])),
+        coloured: RefCell::new((0, Vec::new())),
+        untouched: Cell::new((0, 0)),
+        slow: Cell::new(0),
         quiet: Cell::new(false),
         store: RefCell::new(BrandStore::default()),
         store_stamp: Cell::new(None),
@@ -198,12 +207,32 @@ fn message_loop() -> u32 {
             }
             continue;
         }
+        let before = types(&msg).then(|| (a.untouched.get(), selection()));
         unsafe {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if let (Some((untouched, was)), (0, 0)) = (before, a.untouched.get()) {
+            let (now, length) = (selection(), rich_length(msg.hwnd));
+            let start = was.min.min(now.min) as usize;
+            a.untouched.set((untouched.0.min(start), untouched.1.min(length.saturating_sub(now.max as usize))));
+        }
     }
     msg.wp as u32
+}
+
+/// Whether a message types or deletes in the editor. Then only the text from the old selection to the new changes.
+fn types(msg: &Msg) -> bool {
+    const RETURN: usize = 13;
+    let key = msg.message == WM_KEYDOWN && [8, 0x2E].contains(&msg.wp); // VK_BACK, VK_DELETE
+    msg.hwnd == app().editor.get() && (key || msg.message == WM_CHAR && (msg.wp >= 32 || msg.wp == RETURN))
+}
+
+/// The editor's selection.
+pub fn selection() -> Range {
+    let mut range = Range::default();
+    send(app().editor.get(), EM_EXGETSEL, 0, &mut range as *mut Range as isize);
+    range
 }
 
 /// A multi-line box asks for every key, so IsDialogMessage leaves Tab to it and focus stays there. Tab and Shift+Tab
@@ -576,7 +605,7 @@ pub fn save_brands() -> Result<(), String> {
 
 /// The brand or its use changed: colours and page again.
 pub fn changed_look() {
-    recolour();
+    recolour(true);
     page::render();
 }
 
@@ -584,6 +613,11 @@ pub fn changed_look() {
 pub fn editor_text() -> Vec<u16> {
     let ed = app().editor.get();
     rich_text(ed, 0, unsafe { GetWindowTextLengthW(ed) } as usize)
+}
+
+/// The length of a RichEdit's text as ranges count it: a paragraph ends once, not as CR LF.
+pub fn rich_length(w: H) -> usize {
+    send(w, EM_GETTEXTLENGTHEX, [10u32, 1200].as_ptr() as usize, 0) as usize // GTL_PRECISE | GTL_NUMCHARS
 }
 
 /// Up to `n` characters of a RichEdit; `flags` 4 (GT_RAWTEXT) keeps the marks of table rows and cells.
@@ -616,7 +650,7 @@ pub fn set_editor_text(text: &str) {
     send(a.editor.get(), 0x449, 0x11, &mut stream as *mut EditStream as isize); // EM_STREAMIN, SF_TEXT | SF_UNICODE
     send(a.editor.get(), EM_SETSEL, 0, 0);
     a.quiet.set(false);
-    recolour();
+    recolour(true);
     page::render();
 }
 
@@ -646,12 +680,18 @@ fn mark_colours() -> (u32, u32, u32) {
     (colorref(p), colorref(s), tint)
 }
 
-/// Colours the whole text again (marks span lines, as code fences do), outside undo, keeping selection and scroll.
-pub fn recolour() {
+/// Colours the text again, `whole` or what changed (marks span lines, as code fences do), outside undo, keeping selection
+/// and scroll. Setting 4,000 marks takes over half a second, so typing sets only those it changed.
+pub fn recolour(whole: bool) {
     let a = app();
     let (ed, doc) = (a.editor.get(), a.tom.get());
     let text = editor_text();
     let found = marks(&text);
+    let (length, old) = a.coloured.take();
+    let untouched = if whole { (0, 0) } else { a.untouched.get() };
+    let (start, end) = changed((length, &old), (text.len(), &found), untouched);
+    a.untouched.set((usize::MAX, usize::MAX));
+    let end = if end == text.len() { end + 1 } else { end }; // what is typed at the end takes the last mark's colours
     let (primary, secondary, tint) = mark_colours();
     a.quiet.set(true);
     // ITextDocument's Freeze (18) and Unfreeze (19), and Undo (22).
@@ -667,19 +707,18 @@ pub fn recolour() {
     };
     freeze(18);
     undo(-9999995); // tomSuspend
-    let (mut selection, mut scroll) = (Range::default(), [0i32; 2]);
-    send(ed, EM_EXGETSEL, 0, &mut selection as *mut Range as isize);
+    let (selection, mut scroll) = (selection(), [0i32; 2]);
     send(ed, EM_GETSCROLLPOS, 0, scroll.as_mut_ptr() as isize);
-    let apply = |from: usize, to: isize, cf: &CharFormat| {
-        let r = Range { min: from as i32, max: to as i32 };
+    let apply = |from: usize, to: usize, cf: &CharFormat| {
+        let r = Range { min: from.max(start) as i32, max: to.min(end) as i32 };
         send(ed, EM_EXSETSEL, 0, &r as *const Range as isize);
         send(ed, EM_SETCHARFORMAT, 1, cf as *const CharFormat as isize); // SCF_SELECTION
     };
     let mut plain = char_format();
     plain.mask = 0x4000_0000 | 1 | CFM_BACKCOLOR; // CFM_COLOR | CFM_BOLD
     (plain.effects, plain.colour) = plain_text();
-    apply(0, -1, &plain);
-    for (from, to, mark) in found {
+    apply(start, end, &plain);
+    for &(from, to, mark) in found.iter().filter(|m| m.0 < end && m.1 > start) {
         let mut cf = char_format();
         cf.mask = 0x4000_0000 | 1;
         cf.colour = match mark {
@@ -691,8 +730,9 @@ pub fn recolour() {
             cf.mask |= CFM_BACKCOLOR;
             cf.back = tint;
         }
-        apply(from, to as isize, &cf);
+        apply(from, to, &cf);
     }
+    a.coloured.replace((text.len(), found));
     send(ed, EM_EXSETSEL, 0, &selection as *const Range as isize);
     send(ed, EM_SETSCROLLPOS, 0, scroll.as_ptr() as isize);
     undo(-9999994); // tomResume
@@ -793,8 +833,9 @@ fn command(id: u16, code: u32) {
                 a.dirty.set(true);
                 update_title();
             }
+            a.untouched.set((0, 0)); // more than this only if it was typed: message_loop
             file::touched();
-            unsafe { SetTimer(a.window.get(), RENDER_TIMER, 150, null_mut()) };
+            unsafe { SetTimer(a.window.get(), RENDER_TIMER, a.slow.get().max(150), null_mut()) };
         }
         _ => {}
     }
@@ -888,9 +929,11 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
         }
         WM_TIMER if wp == RENDER_TIMER => {
             KillTimer(w, RENDER_TIMER);
+            let start = GetTickCount64();
             file::compare_saved();
-            recolour();
+            recolour(false);
             page::render();
+            a.slow.set((GetTickCount64() - start) as u32);
         }
         WM_TIMER if wp == RECOVERY_TIMER => file::keep(),
         WM_TIMER if wp == LAYOUT_TIMER => {
@@ -933,7 +976,7 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
                 [w, settings::window(), assist::window()].into_iter().filter(|w| !w.is_null()).for_each(dress);
             }
             editor_look();
-            recolour();
+            recolour(true);
         }
         WM_PICTURE => net::arrived(*Box::from_raw(lp as *mut (String, Option<Vec<u8>>))),
         WM_CLOSE => {

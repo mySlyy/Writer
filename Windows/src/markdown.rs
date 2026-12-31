@@ -4,6 +4,7 @@
 //! tests/markdown.rs runs the cases of MarkdownTests.swift against it.
 
 use alloc::{format, string::String, vec, vec::Vec};
+use core::cell::Cell;
 
 pub fn html(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
@@ -238,10 +239,11 @@ pub fn inline(text: &str) -> String {
         format!("\u{2}{}\u{2}", parked.len() - 1)
     };
     let title = |t: &str| if t.is_empty() { String::new() } else { format!(" title=\"{t}\"") };
-    let mut s = replace(&escape(&text), code_span, |code| park(format!("<code>{code}</code>")));
+    let mut s = replace(&escape(&text), '`', |s, i, _| code_span(s, i), |code| park(format!("<code>{code}</code>")));
     s = replace(
         &s,
-        |s, i| link_at(s, i, true),
+        '!',
+        |s, i, ahead| link_at(s, i, true, ahead),
         |m| {
             let (alt, url, t) = split3(&m);
             park(format!("<img src=\"{}\" alt=\"{alt}\"{}>", safe(url), title(t)))
@@ -249,14 +251,15 @@ pub fn inline(text: &str) -> String {
     );
     s = replace(
         &s,
-        |s, i| link_at(s, i, false),
+        '[',
+        |s, i, ahead| link_at(s, i, false, ahead),
         |m| {
             let (label, url, t) = split3(&m);
             park(format!("<a href=\"{}\"{}>{}</a>", safe(url), title(t), emphasis(label)))
         },
     );
-    s = replace(&s, auto_link, |url| park(format!("<a href=\"{url}\">{url}</a>")));
-    s = replace(&s, bare_url, |url| park(format!("<a href=\"{url}\">{url}</a>")));
+    s = replace(&s, '&', auto_link, |url| park(format!("<a href=\"{url}\">{url}</a>")));
+    s = replace(&s, 'h', |s, i, _| bare_url(s, i), |url| park(format!("<a href=\"{url}\">{url}</a>")));
     let s = hard_breaks(&emphasis(&s));
     unpark(&s, &parked)
 }
@@ -281,25 +284,48 @@ fn unpark(s: &str, parked: &[String]) -> String {
     out + rest
 }
 
-/// Every match of `find` (tried at each position, leftmost first; it gives the match's end and text) replaced by
-/// what `with` makes of it.
+/// Where a search from some place ended, which is also where one from any place between the two ends. So a long line of
+/// openings without an end is read once, not again to its end from each of them.
+struct Ahead(Cell<(usize, usize)>);
+
+impl Ahead {
+    /// Nothing searched yet.
+    fn new<const N: usize>() -> [Ahead; N] {
+        [(); N].map(|_| Ahead(Cell::new((1, 0))))
+    }
+
+    fn end(&self, from: usize, search: impl FnOnce() -> usize) -> usize {
+        let (start, end) = self.0.get();
+        if start <= from && from <= end {
+            return end;
+        }
+        let end = search();
+        self.0.set((from, end));
+        end
+    }
+}
+
+/// Every match of `find` (tried at each `first`, leftmost first; it gives the match's end and text) replaced by what
+/// `with` makes of it.
 fn replace(
     s: &str,
-    find: impl Fn(&str, usize) -> Option<(usize, String)>,
+    first: char,
+    find: impl Fn(&str, usize, &[Ahead; 3]) -> Option<(usize, String)>,
     mut with: impl FnMut(String) -> String,
 ) -> String {
-    let (mut out, mut i) = (String::new(), 0);
-    while i < s.len() {
-        if let Some((end, m)) = find(s, i) {
+    let (mut out, mut i, ahead) = (String::new(), 0, Ahead::new());
+    while let Some(n) = s[i..].find(first) {
+        out.push_str(&s[i..i + n]);
+        i += n;
+        if let Some((end, m)) = find(s, i, &ahead) {
             out.push_str(&with(m));
             i = end;
         } else {
-            let c = s[i..].chars().next().unwrap_or(' ');
-            out.push(c);
-            i += c.len_utf8();
+            out.push(first);
+            i += first.len_utf8();
         }
     }
-    out
+    out + &s[i..]
 }
 
 fn split3(m: &str) -> (&str, &str, &str) {
@@ -316,53 +342,45 @@ fn code_span(s: &str, i: usize) -> Option<(usize, String)> {
 
 /// `!\[([^\]]*)\]\(([^)\s]+)(?: +&quot;(.*?)&quot;)?\)` for an image, `\[([^\]]+)\]...` for a link: the label,
 /// URL and title, joined by \u{1}.
-fn link_at(s: &str, i: usize, image: bool) -> Option<(usize, String)> {
-    let rest = if image { s[i..].strip_prefix("![")? } else { s[i..].strip_prefix('[')? };
-    let close = rest.find(']')?;
-    let (label, after) = (&rest[..close], rest[close + 1..].strip_prefix('(')?);
-    let url_len = after.find(|c: char| c == ')' || c.is_whitespace()).unwrap_or(after.len());
-    let (url, tail) = after.split_at(url_len);
-    if url.is_empty() || (!image && label.is_empty()) {
+fn link_at(s: &str, i: usize, image: bool, ahead: &[Ahead; 3]) -> Option<(usize, String)> {
+    let open = if image { "![" } else { "[" };
+    let from = i + s[i..].strip_prefix(open).map(|_| open.len())?;
+    let close = ahead[0].end(from, || s[from..].find(']').map_or(s.len(), |n| from + n));
+    let (label, to) = (&s[from..close], close + 2);
+    if !s[close..].starts_with("](") || (!image && label.is_empty()) {
         return None;
     }
-    let base = s.len() - tail.len();
-    let spaces = tail.len() - tail.trim_start_matches(' ').len();
-    let mut found = None;
-    if let Some(t) = tail[spaces..].strip_prefix("&quot;").filter(|_| spaces > 0) {
-        let mut at = 0;
-        while let Some(q) = t[at..].find("&quot;") {
-            if t[at..at + q].contains('\n') {
-                break;
-            }
-            if t[at + q + 6..].starts_with(')') {
-                found = Some((base + spaces + 6 + at + q + 7, &t[..at + q]));
-                break;
-            }
-            at += q + 6;
-        }
+    let end = |c: char| c == ')' || c.is_whitespace();
+    let base = ahead[1].end(to, || s[to..].find(end).map_or(s.len(), |n| to + n));
+    let (url, tail) = (&s[to..base], &s[base..]);
+    if url.is_empty() {
+        return None;
     }
-    let (end, title) = match found {
-        Some(f) => f,
-        None if tail.starts_with(')') => (base + 1, ""),
-        None => return None,
-    };
-    Some((end, format!("{label}\u{1}{url}\u{1}{title}")))
+    let found = |end: usize, title: &str| Some((end, format!("{label}\u{1}{url}\u{1}{title}")));
+    if tail.starts_with(')') {
+        return found(base + 1, "");
+    }
+    let quoted = tail.trim_start_matches(' ').strip_prefix("&quot;").filter(|_| tail.starts_with(' '))?;
+    let (from, last) = (s.len() - quoted.len(), "&quot;)");
+    let to = ahead[2].end(from, || {
+        let line = quoted.find('\n').unwrap_or(quoted.len());
+        from + quoted[..line].find(last).unwrap_or(line)
+    });
+    s[to..].starts_with(last).then(|| found(to + last.len(), &s[from..to])).flatten()
 }
 
 /// `&lt;((?:https?://|mailto:)[^\s<>]+?)&gt;`
-fn auto_link(s: &str, i: usize) -> Option<(usize, String)> {
+fn auto_link(s: &str, i: usize, ahead: &[Ahead; 3]) -> Option<(usize, String)> {
     let rest = s[i..].strip_prefix("&lt;")?;
     let scheme = ["https://", "http://", "mailto:"].into_iter().find(|p| rest.starts_with(p))?;
-    for (k, c) in rest[scheme.len()..].char_indices() {
-        if c.is_whitespace() || c == '<' || c == '>' {
-            return None;
-        }
-        let end = scheme.len() + k + c.len_utf8();
-        if rest[end..].starts_with("&gt;") {
-            return Some((i + 4 + end + 4, String::from(&rest[..end])));
-        }
-    }
-    None
+    let from = i + 4 + scheme.len();
+    let outside = |c: char| c.is_whitespace() || c == '<' || c == '>';
+    let from = from + s[from..].chars().next().filter(|c| !outside(*c))?.len_utf8();
+    let end = ahead[0].end(from, || {
+        let to = s[from..].find(outside).map_or(s.len(), |n| from + n);
+        s[from..to].find("&gt;").map_or(to, |n| from + n)
+    });
+    s[end..].starts_with("&gt;").then(|| (end + 4, String::from(&s[i + 4..end])))
 }
 
 /// `(?<![\w/"=])(https?://(?:(?!&quot;|&gt;)[^\s<])*[^\s<.,:;!?)\]'])`, but never ending on the & of an entity
@@ -419,13 +437,15 @@ fn emphasis(s: &str) -> String {
     let rules =
         [("**", true, "strong"), ("__", true, "strong"), ("*", true, "em"), ("_", true, "em"), ("~~", false, "del")];
     rules.iter().fold(String::from(s), |s, &(delim, guard, tag)| {
-        replace(&s, |s, i| emphasis_at(s, i, delim, guard), |inner| format!("<{tag}>{inner}</{tag}>"))
+        let first = delim.chars().next().unwrap_or(' ');
+        let find = |s: &str, i: usize, ahead: &[Ahead; 3]| emphasis_at(s, i, delim, guard, &ahead[0]);
+        replace(&s, first, find, |inner| format!("<{tag}>{inner}</{tag}>"))
     })
 }
 
 /// `(?<![\p{L}\p{N}m])DELIM(?![\s m])(.*?[^\s m])DELIM(?![\p{L}\p{N}m])` on one line, m the marker; a single
 /// marker never appears inside, and ~~ has no rules about letters and markers.
-fn emphasis_at(s: &str, i: usize, delim: &str, guard: bool) -> Option<(usize, String)> {
+fn emphasis_at(s: &str, i: usize, delim: &str, guard: bool, ahead: &Ahead) -> Option<(usize, String)> {
     let mark = delim.chars().next()?;
     let blocked = |c: Option<char>| c.is_some_and(|c| guard && (c.is_alphanumeric() || c == mark));
     if !s[i..].starts_with(delim) || blocked(s[..i].chars().next_back()) {
@@ -436,20 +456,20 @@ fn emphasis_at(s: &str, i: usize, delim: &str, guard: bool) -> Option<(usize, St
     if first.is_whitespace() || (guard && first == mark) {
         return None;
     }
-    let mut j = from + first.len_utf8();
-    loop {
-        let last = s[..j].chars().next_back()?;
-        if last == '\n' || (delim.len() == 1 && last == mark) {
-            return None;
-        }
-        if s[j..].starts_with(delim) && !last.is_whitespace() && !(guard && last == mark) {
-            let end = j + delim.len();
-            if !blocked(s[end..].chars().next()) {
-                return Some((end, String::from(&s[from..j])));
-            }
-        }
-        j += s[j..].chars().next()?.len_utf8();
-    }
+    // The next place that ends one, or behind which none can end.
+    let closes = |j: usize, last: char| {
+        s[j..].starts_with(delim)
+            && !last.is_whitespace()
+            && !(guard && last == mark)
+            && !blocked(s[j + delim.len()..].chars().next())
+    };
+    let stops = |last: char| last == '\n' || (delim.len() == 1 && last == mark);
+    let end = ahead.end(from + first.len_utf8(), || {
+        let mut ends = s[from..].char_indices().map(|(n, c)| (from + n + c.len_utf8(), c));
+        ends.find(|&(j, last)| stops(last) || closes(j, last)).map_or(s.len(), |(j, _)| j)
+    });
+    let last = s[..end].chars().next_back()?;
+    (!stops(last) && closes(end, last)).then(|| (end + delim.len(), String::from(&s[from..end])))
 }
 
 /// No script links: javascript: and vbscript: URLs go nowhere.
@@ -465,7 +485,7 @@ fn safe(url: &str) -> &str {
 // Editor colours
 
 /// The Markdown syntax the editor colours in the brand's colours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mark {
     Heading,
     Quote,
@@ -475,9 +495,31 @@ pub enum Mark {
     Code,
 }
 
+/// The stretch of the text to colour again. `old` and `new` are its length and marks, last time and now; nothing was
+/// typed or deleted in its first `untouched.0` and last `untouched.1` characters. That is what lies between them, and
+/// every mark that came, went or reaches elsewhere now. All other text kept its colours.
+pub fn changed(old: (usize, &[Marked]), new: (usize, &[Marked]), untouched: (usize, usize)) -> (usize, usize) {
+    let shorter = old.0.min(new.0);
+    let from = untouched.0.min(shorter);
+    let kept = untouched.1.min(shorter - from);
+    let (end, to) = (old.0 - kept, new.0 - kept);
+    let moved = |x: usize| x.max(end) - end + to;
+    let shift = |&(f, t, m): &Marked| (if f < from { f } else { moved(f) }, if t <= from { t } else { moved(t) }, m);
+    let mut were: Vec<Marked> = old.1.iter().map(shift).collect();
+    let mut are = Vec::from(new.1);
+    were.sort_unstable();
+    are.sort_unstable();
+    let only = |m: &&Marked, others: &[Marked]| others.binary_search(m).is_err();
+    let differ = were.iter().filter(|m| only(m, &are)).chain(are.iter().filter(|m| only(m, &were)));
+    differ.fold((from, to), |(from, to), m| (from.min(m.0), to.max(m.1)))
+}
+
+/// From where to where, and as what.
+pub type Marked = (usize, usize, Mark);
+
 /// Where the editor colours `text` (UTF-16 offsets, as RichEdit counts them; a line ends in \r or \n); later
 /// marks are drawn over earlier ones. The patterns of Markdown.swift's markPatterns, in their order.
-pub fn marks(text: &[u16]) -> Vec<(usize, usize, Mark)> {
+pub fn marks(text: &[u16]) -> Vec<Marked> {
     let at = |i: usize| text.get(i).copied().unwrap_or(0);
     let is = |i: usize, c: u8| at(i) == c as u16;
     let line_end = |i: usize| (i..text.len()).find(|&k| eol(text[k])).unwrap_or(text.len());
@@ -512,14 +554,21 @@ pub fn marks(text: &[u16]) -> Vec<(usize, usize, Mark)> {
     scan(text, &mut out, Mark::Emphasis, |i| emphasis_mark(text, i));
     // Each pattern looks for its first character before scanning on: a long line without one (a data: picture)
     // is not scanned again from every character.
+    let ahead: [Ahead; 2] = Ahead::new();
+    let find = |which: usize, c: u8, from: usize| {
+        ahead[which].end(from, || (from..text.len()).find(|&j| is(j, c) || eol(at(j))).unwrap_or(text.len()))
+    };
     scan(text, &mut out, Mark::Link, |i| {
         let k = if is(i, b'!') { i + 1 } else { i };
         if !is(k, b'[') {
             return None;
         }
-        let close = (k + 1..text.len()).find(|&j| is(j, b']') || eol(at(j)))?;
-        let paren = (close + 2..text.len()).find(|&j| is(j, b')') || eol(at(j)))?;
-        (is(close, b']') && is(close + 1, b'(') && is(paren, b')')).then_some(paren + 1)
+        let close = find(0, b']', k + 1);
+        if !is(close, b']') || !is(close + 1, b'(') {
+            return None;
+        }
+        let paren = find(1, b')', close + 2);
+        is(paren, b')').then_some(paren + 1)
     });
     scan(text, &mut out, Mark::Code, |i| {
         if !is(i, b'`') {
@@ -546,7 +595,7 @@ fn eol(c: u16) -> bool {
 }
 
 /// Non-overlapping matches of `find` (the end of a match at `i`), leftmost first.
-fn scan(text: &[u16], out: &mut Vec<(usize, usize, Mark)>, mark: Mark, find: impl Fn(usize) -> Option<usize>) {
+fn scan(text: &[u16], out: &mut Vec<Marked>, mark: Mark, find: impl Fn(usize) -> Option<usize>) {
     let mut i = 0;
     while i < text.len() {
         match find(i) {
