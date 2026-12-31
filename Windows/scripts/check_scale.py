@@ -155,6 +155,23 @@ def main(program: str, pictures: str = "") -> int:
                                            r.top - frame.top + (30 if not found else 50) * dpi // 96)))
         return found
 
+    def margins(h) -> list:
+        """The space left of the text, and left and right of the page, as at 100 %. The page's rules are as wide as it."""
+        image, frame, dpi = Image.open(shots / "now.png").convert("L"), rect(h), scale_of[h]
+        found = []
+        for c in Writer.controls(h):
+            if class_of(c) == "RICHEDIT50W":
+                r = rect(c)
+                right = min(r.right, user32.GetSystemMetrics(0))  # Windows draws nothing beyond the screen
+                bar = 24 * start // 96  # a scroll bar, which has the scale of the screen
+                part = image.crop((r.left - frame.left + 2, r.top - frame.top + 2, right - frame.left - bar,
+                                   r.bottom - frame.top - 2))
+                dark = part.point(lambda v: 255 if v < 110 else 0).getbbox()
+                found.append(dark[0] * 96 // dpi)
+                if len(found) == 2 and right == r.right:
+                    found.append((r.right - r.left - dark[2]) * 96 // dpi)
+        return found
+
     def bars(h) -> tuple:
         """Whether a window has a scroll bar across and down."""
         style = user32.GetWindowLongW(w.HWND(h), -16)
@@ -182,7 +199,7 @@ def main(program: str, pictures: str = "") -> int:
             if name == "writer":
                 time.sleep(0.5)
                 picture(h, shots / "now.png")
-                first_lines = lines(h)
+                first_lines, first_margins = lines(h), margins(h)
             for dpi in (*SCALES, start):
                 move_to_scale(writer, h, before, dpi)
                 look(name, h, dpi, first, start)
@@ -192,6 +209,10 @@ def main(program: str, pictures: str = "") -> int:
                     now, right = lines(h), [n * dpi // start for n in first_lines]
                     check(f"writer at {dpi * 100 // 96} %: the text and the page grow with it",
                           "" if all(abs(a - b) <= b * 0.08 for a, b in zip(now, right)) else f"{now} instead of {right}")
+                    now = margins(h)
+                    check(f"writer at {dpi * 100 // 96} %: their margins grow with them",
+                          "" if all(abs(a - b) <= 4 for a, b in zip(now, first_margins))
+                          else f"{now} instead of {first_margins}")
             check(f"{name}: back on the first screen, as many scroll bars as before",
                   "" if bars(h) == first_bars else f"{bars(h)} instead of {first_bars}")
         writer.close()

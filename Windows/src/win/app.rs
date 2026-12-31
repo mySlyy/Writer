@@ -510,13 +510,16 @@ fn layout() {
     place(a.editor.get(), 0, bar + 1, left, height - bar - 1);
     place(a.preview.get(), left + gap, bar + 1, width - left - gap, height - bar - 1);
     // As NSTextView on macOS: an inset of 8 and the text container's 5 beside the text, 10 above it.
-    inset(a.editor.get(), scale(13), scale(10));
-    inset(a.preview.get(), scale(36), scale(28));
+    inset(a.editor.get(), 13, 10);
+    inset(a.preview.get(), 36, 28);
     unsafe { InvalidateRect(a.window.get(), null(), 1) };
 }
 
+/// Keeps a pane's text away from its edges. The control enlarges this with the text, whose zoom has the difference
+/// between the screens already (zoom_panes): it is in the first screen's scale.
 fn inset(w: H, x: i32, y: i32) {
-    let rc = rect(w, GetClientRect);
+    let (rc, dpi) = (rect(w, GetClientRect), unsafe { GetDpiForSystem() } as i32);
+    let (x, y) = (x * dpi / 96, y * dpi / 96);
     let r = Rect { left: x, top: y, right: (rc.right - x).max(x + 1), bottom: rc.bottom - y / 2 };
     send(w, EM_SETRECT, 0, &r as *const Rect as isize);
 }
@@ -859,6 +862,9 @@ unsafe extern "system" fn window_proc(w: H, m: u32, wp: usize, lp: isize) -> isi
             }
             DeleteObject(old);
             place(w, &*(lp as *const Rect));
+            // Also when that place is as large as before, and Windows sends no WM_SIZE.
+            layout();
+            SetTimer(w, LAYOUT_TIMER, 150, null_mut());
         }
         WM_GETMINMAXINFO => {
             let info = lp as *mut [i32; 10];
