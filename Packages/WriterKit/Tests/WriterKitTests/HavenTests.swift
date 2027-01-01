@@ -67,7 +67,7 @@ final class HavenTests: XCTestCase {
             ([[hello], [granted], [unpaired]],
              "Slyy Haven is not connected to your Slyy server. Open Slyy Haven to connect it."),
             ([[hello], [granted], [unpaired.replacingOccurrences(of: "false", with: "true")]],
-             "Slyy Haven cannot reach your Slyy server."),
+             "Slyy Haven cannot reach your Slyy server: x"),
             ([[hello], [granted], [started, delta(#""finish":"error","error":{"code":-32006,"message":"overloaded"}"#)]],
              "Slyy Haven: overloaded"),
             ([[hello], ["nonsense"]], "Slyy Haven sent something unreadable."),
@@ -77,6 +77,29 @@ final class HavenTests: XCTestCase {
             let shown = await failure(replies)
             XCTAssertEqual(shown, message)
         }
+    }
+
+    func testADartWithoutASmartModelWritesWithTheFastOne() async throws {
+        // Haven after 0.3.3: PROVIDER_ERROR, the hint names Slyyd's code.
+        let noSmart = #"{"id":3,"error":{"code":-32006,"message":"Slyyd: not offered","data":{"hint":"CAPABILITY_UNAVAILABLE"}}}"#
+        let fastGranted = #"{"id":4,"result":{"status":"granted"}}"#
+        let fastStarted = #"{"id":5,"result":{"stream_id":"s1"}}"#
+        let replies = [[hello], [granted], [noSmart], [fastGranted], [fastStarted, delta(#""text":"Neu""#), delta(#""finish":"stop""#)]]
+        let updates = try await revise(replies) { requests in
+            XCTAssertEqual(requests.map { $0["method"] as? String },
+                           ["haven/initialize", "grants/request", "chat/stream", "grants/request", "chat/stream"])
+            let params = requests.map { $0["params"] as? [String: Any] }
+            XCTAssertEqual(params[1]?["classes"] as? [String], ["smart"])
+            XCTAssertEqual(params[2]?["class"] as? String, "smart")
+            XCTAssertEqual(params[3]?["classes"] as? [String], ["fast"])
+            XCTAssertEqual(params[4]?["class"] as? String, "fast")
+        }
+        XCTAssertEqual(updates, [.note("Writing…"), .note("Writing…"), .text("Neu"), .done(cut: false)])
+        // Haven 0.3.3 sends it as SLYYD_UNAVAILABLE with configured; a DART without a fast model either says so.
+        let old = #"{"id":3,"error":{"code":-32007,"message":"Slyyd: not offered","data":{"hint":"CAPABILITY_UNAVAILABLE (retriable)","configured":true}}}"#
+        let noFast = old.replacingOccurrences(of: #""id":3"#, with: #""id":5"#)
+        let shown = await failure([[hello], [granted], [old], [fastGranted], [noFast]])
+        XCTAssertEqual(shown, "Your Slyy server offers no AI model for this yet.")
     }
 
     func testNothingIsSentWithoutHavenOrWhenItIsTooLong() async throws {

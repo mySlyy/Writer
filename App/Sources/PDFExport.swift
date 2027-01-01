@@ -57,9 +57,7 @@ enum PDFExport {
             guard let page = document.page(at: index) else { continue }
             context.beginPDFPage(nil)
             page.draw(with: .mediaBox, to: context)
-            if let brand {
-                decorate(box, brand: brand, logo: logo)
-            }
+            decorate(box, brand: brand, logo: logo)
             // No brand: the template's footer, just the page number.
             let parts = (brand ?? .template).footerParts(page: index + 1, of: document.pageCount)
             footer(box, parts, rule: brand.map { NSColor(hex: $0.primary) })
@@ -69,7 +67,8 @@ enum PDFExport {
         return pdf as Data
     }
 
-    private static func decorate(_ box: CGRect, brand: Brand, logo: NSImage?) {
+    private static func decorate(_ box: CGRect, brand: Brand?, logo: NSImage?) {
+        guard let brand else { return }
         let primary = NSColor(hex: brand.primary)
         if let logo, logo.size.height > 0 {
             let height: CGFloat = 26

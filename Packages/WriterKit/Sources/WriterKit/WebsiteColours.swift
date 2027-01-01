@@ -10,8 +10,7 @@ public struct WebsiteColours {
     let logoPixels: LogoPixels?
 
     public init(fetch: @escaping Fetch, logoPixels: LogoPixels? = nil) {
-        self.fetch = fetch
-        self.logoPixels = logoPixels
+        (self.fetch, self.logoPixels) = (fetch, logoPixels)
     }
 
     /// The site's current colours: headings, links, text. The logo's own colours where it can be read: a site's CSS
