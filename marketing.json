@@ -1,0 +1,119 @@
+{
+  "product": "Slyy Writer",
+  "version": "0.2.0",
+  "updated": "2027-01-01",
+  "status": "early release",
+  "links": {
+    "page_de": "https://slyy.ai/office/writer",
+    "page_en": "https://slyy.ai/en/office/writer",
+    "download": "https://slyy.ai/download/writer",
+    "source": "https://github.com/mySlyy/Writer"
+  },
+  "facts": {
+    "price_eur": 0,
+    "license": "MIT",
+    "platform": "macOS 14+, Apple silicon",
+    "interface_language": "en",
+    "download_size_mb": 1.5,
+    "account_needed": false,
+    "signed_and_notarized": true,
+    "automatic_signed_updates": true
+  },
+  "tagline": {
+    "de": "Markdown schreiben, als PDF in Ihrer Marke ausgeben, mit KI überarbeiten.",
+    "en": "Write Markdown, export it as a PDF in your brand, revise it with AI."
+  },
+  "new_in_this_version": {
+    "de": "Überarbeiten mit Slyy Haven: Sie sagen, was sich ändern soll, und die KI Ihres Slyy-Servers schreibt den Vorschlag.",
+    "en": "Revise with Slyy Haven: say what should change, and your Slyy server's AI writes the suggestion."
+  },
+  "features": [
+    {
+      "id": "live_preview",
+      "de": "Links Markdown, rechts die fertige Seite in Ihrer Marke, schon beim Schreiben.",
+      "en": "Markdown on the left, the finished page in your brand on the right, as you type."
+    },
+    {
+      "id": "brands",
+      "de": "Mehrere Marken mit Farben, Schriften, Logo und Fußzeile. Auf Wunsch liest Writer die Farben von Ihrer Website.",
+      "en": "Several brands with colours, fonts, logo and footer. Writer can read the colours from your website."
+    },
+    {
+      "id": "pdf_export",
+      "de": "PDF im A4-Format, mit Kopf- und Fußzeile auf jeder Seite und Seitenzahlen.",
+      "en": "A4 PDF with header and footer on every page, and page numbers."
+    },
+    {
+      "id": "revise",
+      "de": "Markierten Text oder das ganze Dokument überarbeiten lassen (⇧⌘R). Nichts ändert sich, bevor Sie auf Ersetzen klicken; Widerrufen macht es rückgängig.",
+      "en": "Have the selected text or the whole document revised (⇧⌘R). Nothing changes until you choose Replace, and Undo takes it back."
+    },
+    {
+      "id": "fonts_included",
+      "de": "Die Schriften sind enthalten; Vorschau und PDF laden nichts von Google.",
+      "en": "Fonts are included; preview and PDF load nothing from Google."
+    }
+  ],
+  "innovation": [
+    {
+      "id": "one_connection",
+      "de": "Ein Zugang für alle: Slyy Haven verbindet den Mac einmal mit Ihrem Slyy-Server. Writer bringt Haven mit, weitere Slyy-Apps können dieselbe Verbindung nutzen.",
+      "en": "One connection for all: Slyy Haven connects the Mac to your Slyy server once. Writer brings Haven along, and other Slyy apps can use the same connection."
+    },
+    {
+      "id": "no_key_in_app",
+      "de": "Kein KI-Schlüssel in der App: Der Schlüssel liegt auf dem Server, nicht auf jedem Mac.",
+      "en": "No AI key in the app: the key is on the server, not on every Mac."
+    },
+    {
+      "id": "user_consent",
+      "de": "Jede App fragt: Sie erlauben einzeln, welche App die KI nutzen darf, und können es zurücknehmen.",
+      "en": "Every app asks: you allow each app to use the AI, and can take it back."
+    },
+    {
+      "id": "pinned_server",
+      "de": "Haven spricht nur mit dem Server, dessen Schlüssel beim Koppeln hinterlegt wurde. Das erschwert Man-in-the-Middle-Angriffe.",
+      "en": "Haven only talks to the server whose key was stored at pairing. This makes man-in-the-middle attacks harder."
+    }
+  ],
+  "benefits": {
+    "user": {
+      "de": "Gut aussehende Dokumente ohne Layoutarbeit, und Hilfe beim Formulieren, ohne den Editor zu verlassen.",
+      "en": "Good-looking documents without layout work, and help with wording without leaving the editor."
+    },
+    "team": {
+      "de": "Angebote, Berichte und Notizen sehen gleich aus, egal wer sie schreibt. Markdown-Dateien bleiben einfacher Text.",
+      "en": "Quotes, reports and notes look the same, whoever writes them. Markdown files stay plain text."
+    },
+    "department": {
+      "de": "Marketing kann Farben, Schriften und Fußzeile vorgeben; die Fachabteilung schreibt nur den Text.",
+      "en": "Marketing can set colours, fonts and footer; the department only writes the text."
+    },
+    "organisation": {
+      "de": "Die IT wählt das KI-Modell und begrenzt den Verbrauch an einer Stelle, auf dem eigenen Slyy-Server.",
+      "en": "IT chooses the AI model and limits usage in one place, on its own Slyy server."
+    }
+  },
+  "must_mention": [
+    {
+      "id": "text_leaves_mac_on_revise",
+      "de": "Beim Überarbeiten geht der betroffene Text an Ihren Slyy-Server und von dort an das eingestellte KI-Modell. Das kann bei einem Anbieter wie Melious laufen.",
+      "en": "When you revise, the text concerned goes to your Slyy server and from there to the configured AI model. That model may run at a provider such as Melious."
+    },
+    {
+      "id": "revise_needs_server",
+      "de": "Überarbeiten braucht einen Slyy-Server mit eingerichtetem KI-Modell und einen Kopplungscode. Alles andere geht auch ohne.",
+      "en": "Revise needs a Slyy server with an AI model set up, and a pairing code. Everything else works without."
+    }
+  ],
+  "do_not_claim": [
+    "Available for Windows or Intel Macs",
+    "Brand created from a website with logo, fonts and imprint: only the colours are read",
+    "Send by mail from Writer: it exports a PDF, the user attaches it",
+    "Writer contains no AI, without naming Revise",
+    "Text never leaves the Mac, without the exception for Revise",
+    "The AI model always runs on the customer's own server",
+    "German user interface",
+    "Footnotes, maths, diagrams or table of contents"
+  ]
+}
