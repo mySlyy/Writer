@@ -48,8 +48,7 @@ public struct BrandStore {
 
     public init(file: URL) {
         self.file = file
-        let data = try? Data(contentsOf: file)
-        all = data.flatMap { try? JSONDecoder().decode([Brand].self, from: $0) } ?? []
+        all = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Brand].self, from: $0) } ?? []
     }
 
     public var usable: [Brand] { all.filter { $0.inactive != true } }

@@ -15,9 +15,10 @@ fonts, logo, header and footer.
 - **Export PDF** (⌘P; A4, header and footer on every page) writes the PDF to Downloads and opens it in Preview;
   print it from there, or attach it (or the .md) to a mail, e.g. in Slyy Mailr.
 - Opens `.md` files by double-click (Settings → General → Open .md Files with Slyy Writer).
-- **Revise with Haven** (⇧⌘R): say what should change in the selected text, or in the whole document. The AI on your own
-  Slyy server writes the revision; nothing changes until you choose Replace, and Undo takes it back. The way there is
-  Slyy Haven, which all Slyy apps share: Writer brings it along, the first app installs it, and it goes with the last.
+- **Revise with Haven** (⇧⌘R): say what should change in the selected text, or in the whole document. Your Slyy server has
+  its AI model write the revision; the model may run at a provider, e.g. Melious, which then receives the text. Nothing
+  changes until you choose Replace, and Undo takes it back. The way there is Slyy Haven, which all Slyy apps share:
+  Writer brings it along, the first app installs it, and it goes with the last.
   Writer holds no AI key. Without Haven everything else works.
 
 ## Layout

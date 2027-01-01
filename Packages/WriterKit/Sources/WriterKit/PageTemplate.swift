@@ -32,12 +32,11 @@ public enum PageTemplate {
     }
 
     static func css(_ brand: Brand?) -> String {
-        let body = brand.map { safeFont($0.bodyFont) }.flatMap { $0.isEmpty ? nil : "'\($0)', " } ?? ""
-        let mono = brand.map { safeFont($0.monoFont) }.flatMap { $0.isEmpty ? nil : "'\($0)', " } ?? ""
+        func family(_ name: String?) -> String { name.map(safeFont).flatMap { $0.isEmpty ? nil : "'\($0)', " } ?? "" }
         return """
         :root { --primary: \(safeColour(brand?.primary, "#1A1A1A")); --secondary: \(safeColour(brand?.secondary, "#0B57D0"));
           --ink: \(safeColour(brand?.ink, "#1A1A1A")); }
-        body { font: 15px/1.55 \(body)-apple-system, "Helvetica Neue", sans-serif; color: var(--ink);
+        body { font: 15px/1.55 \(family(brand?.bodyFont))-apple-system, "Helvetica Neue", sans-serif; color: var(--ink);
           margin: 0; padding: 28px 36px; }
         header.brand { border-bottom: 2px solid var(--primary); padding-bottom: 10px; margin-bottom: 24px; }
         header.brand img { height: 36px; }
@@ -49,7 +48,7 @@ public enum PageTemplate {
         footer.brand div:nth-child(3) { text-align: right; }
         h1, h2, h3, h4, h5, h6 { color: var(--primary); line-height: 1.25; }
         a { color: var(--secondary); }
-        code, pre { font-family: \(mono)ui-monospace, Menlo, monospace; font-size: 0.9em; }
+        code, pre { font-family: \(family(brand?.monoFont))ui-monospace, Menlo, monospace; font-size: 0.9em; }
         pre { background: #F4F5F6; padding: 10px 12px; overflow-x: auto; }
         blockquote { margin: 0 0 1em; border-left: 3px solid var(--primary); padding-left: 12px; color: #555; }
         table { border-collapse: collapse; }

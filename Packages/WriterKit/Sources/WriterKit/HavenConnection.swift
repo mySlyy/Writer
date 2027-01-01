@@ -56,19 +56,17 @@ final class HavenConnection: @unchecked Sendable {
     }
 
     private func read() throws -> [String: Any] {
-        while true {
-            if let end = buffer.firstIndex(of: 10) {
-                let line = buffer[..<end]
-                buffer = Data(buffer[(end + 1)...])
-                guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-                    throw HavenError(message: "Slyy Haven sent something unreadable.")
-                }
-                return message
-            }
+        while !buffer.contains(10) {
             var chunk = [UInt8](repeating: 0, count: 1 << 16)
             let count = recv(socketFile, &chunk, chunk.count, 0)
             guard count > 0, buffer.count < 8 << 20 else { throw HavenError.closed }
             buffer.append(contentsOf: chunk[..<count])
         }
+        let line = buffer.prefix { $0 != 10 }
+        buffer = Data(buffer.dropFirst(line.count + 1))
+        guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+            throw HavenError(message: "Slyy Haven sent something unreadable.")
+        }
+        return message
     }
 }

@@ -1,7 +1,7 @@
-Slyy Writer 0.2.0
+Slyy Writer 0.2.1
 
-- Revise with Haven (⇧⌘R): say what should change in the selected text or the whole document, and the AI on your own Slyy
-  server writes the revision. Nothing changes until you choose Replace, and Undo takes it back.
-- Slyy Haven comes with Writer. Choose Open Slyy Haven in Settings, set it up once and enter the pairing code of your Slyy
-  server. All Slyy apps share the same Haven, and it removes itself after the last one is deleted.
-- Writer holds no AI key and connects to no AI service itself.
+- Revise with Haven also works when your Slyy server has only a fast AI model. Before, Writer said it cannot reach the
+  server. Slyy Haven asks you once to allow the fast model.
+- If Revise fails, Writer now shows the reason.
+- Where your text goes: when you revise, Writer sends the text concerned to your Slyy server, and the server sends it to the
+  AI model it is set up with. That model may run at a provider, for example Melious. Text you do not revise stays on your Mac.
